@@ -1,0 +1,1 @@
+export type ViewId = "mood" | "now-playing" | "settings";

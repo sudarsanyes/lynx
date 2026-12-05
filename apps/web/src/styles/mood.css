@@ -1,0 +1,156 @@
+.mood-view {
+  padding-top: clamp(92px, 13vh, 122px);
+}
+
+.mood-view .page-title {
+  margin: 0;
+  color: var(--white);
+  font-size: clamp(43px, 12.7vw, 51px);
+  font-weight: 500;
+  letter-spacing: -0.075em;
+  line-height: 1.03;
+  text-transform: lowercase;
+}
+
+.mood-form {
+  margin-top: clamp(62px, 9vh, 88px);
+}
+
+.prompt-composer {
+  display: grid;
+  min-height: 100px;
+  grid-template-columns: 2px minmax(0, 1fr) 42px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 11px;
+  background: var(--panel);
+}
+
+.prompt-composer:focus-within {
+  outline: 1px solid #bdbdbd;
+  outline-offset: 2px;
+}
+
+.composer-caret {
+  width: 2px;
+  height: 58px;
+  background: #f3f3f3;
+}
+
+.prompt-composer textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--white);
+  font-size: 17px;
+  font-weight: 300;
+  line-height: 1.35;
+  resize: none;
+}
+
+.prompt-composer textarea::placeholder {
+  color: #d3d3d3;
+  opacity: 1;
+}
+
+.prompt-composer textarea:focus {
+  outline: none;
+}
+
+.prompt-composer textarea:disabled {
+  opacity: 0.65;
+}
+
+.prompt-submit {
+  display: grid;
+  width: 42px;
+  height: 52px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--white);
+  cursor: pointer;
+  font-size: 38px;
+  font-weight: 200;
+  line-height: 1;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+.prompt-submit:hover:not(:disabled) {
+  transform: translateX(3px);
+}
+
+.prompt-submit:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.preparation-status {
+  display: flex;
+  min-height: 27px;
+  align-items: center;
+  gap: 11px;
+  margin-top: 20px;
+  color: #c7c7c7;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.preparation-spinner {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 19px;
+  border: 2px solid #515151;
+  border-top-color: var(--white);
+  border-radius: 50%;
+  animation: preparation-spin 750ms linear infinite;
+}
+
+.queue-ready-mark {
+  display: inline-grid;
+  width: 19px;
+  height: 19px;
+  flex: 0 0 19px;
+  place-items: center;
+  color: var(--white);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.queue-preview-note {
+  margin: 4px 0 0 30px;
+  color: #666;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: lowercase;
+}
+
+.ready-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin: 18px 0 0 30px;
+  padding: 0 0 3px;
+  border: 0;
+  border-bottom: 1px solid #777;
+  background: transparent;
+  color: var(--white);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 400;
+  text-transform: lowercase;
+}
+
+.ready-action:hover {
+  border-bottom-color: var(--white);
+}
+
+@keyframes preparation-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
