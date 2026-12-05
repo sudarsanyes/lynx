@@ -1,6 +1,6 @@
 # SIDE A / LYNX — Architecture Design
 
-> **Status:** This describes the current code. The React UI and in-memory mock session flow exist; the API currently exposes only health. Provider integration, queue preparation, persistence, real playback, and live events are planned.
+> **Current status:** The frontend sends mood prompts to a Fastify API. The API uses a deterministic mock search service, then keeps a shuffled ten-track queue privately in memory. It returns only a public session snapshot. Playback is simulated; Music Assistant connection/device discovery is separate from mood sessions. SQLite, WebSockets, and real provider playback are future work.
 
 ## System map
 
@@ -10,60 +10,67 @@ classDiagram
   class App {
     activeView: ViewId
     session: SessionSnapshot | null
-    moodResetVersion: number
-    openPreparedSession(request)
+    prepareMood(request)
+    startSession(sessionId)
     handleSessionCommand(request)
+    pollPlayingSession()
   }
   class MoodView {
     mood: string
     preparationState: idle | preparing | ready
-    progress: SessionPreparationProgress | null
-    submitMood(event)
-    openSession()
+    preparedSessionId: string | null
+    beginPreparation()
+    CtrlEnter submits prompt
   }
   class NowPlayingView {
     session: SessionSnapshot | null
-    onCommand(request)
-    sendCommand(command)
+    playPauseStopReset()
   }
-  class SettingsView {
-    provider: mock | music-assistant
+  class LynxApiClient {
+    prepareSession(request)
+    getSession(sessionId)
+    sendSessionCommand(request)
   }
-  class MockSessionModel {
-    createMockSessionSnapshot(request)
-    applyMockSessionCommand(session, request)
+  class MockMoodSearchService {
+    search(request): MoodSearchResult
+    keywordGenreYearMatching()
+  }
+  class MockSessionService {
+    prepare(request): PrepareSessionResponse
+    get(sessionId): SessionSnapshot
+    command(request): SessionCommandResponse
+    private sessions: Map~id, queue + snapshot~
+    shuffleOnce()
+    advanceIfPlaying()
+  }
+  class MockCatalogue {
+    mockCatalogue: Track[]
   }
   class NowPlayingViewModel {
     title: string
     artist: string
     album: string
-    currentTrackNumber: number
-    totalTracks: number
     progressPercent: number
-    status: SessionStatus
     toNowPlayingViewModel(session)
   }
   class Contracts {
-    ProviderId
-    Track
-    PlaybackDevice
     PrepareSessionRequest / Response
+    MoodSearchRequest / Result
     SessionSnapshot
     SessionCommandRequest / Response
-    SessionPreparationProgress
+    Track / PlaybackDevice
   }
-  class LynxApi {
-    GET /api/health
-  }
-  App --> MoodView : prompt and prepared request
-  App --> NowPlayingView : snapshot and command callback
-  App --> SettingsView : renders tab
-  App --> MockSessionModel : creates and updates local preview
-  NowPlayingView --> NowPlayingViewModel : maps snapshot for display
-  MoodView ..> Contracts : PrepareSessionRequest / progress
-  App ..> Contracts : session and command types
-  MockSessionModel ..> Contracts : typed mock responses
-  LynxApi ..> Contracts : no session API wired yet
+  App --> MoodView
+  App --> NowPlayingView
+  App --> LynxApiClient
+  LynxApiClient ..> Contracts
+  LynxApiClient --> LynxApi : HTTP JSON
+  LynxApi --> MockSessionService
+  MockSessionService --> MockMoodSearchService
+  MockMoodSearchService --> MockCatalogue
+  MockMoodSearchService ..> Contracts
+  MockSessionService ..> Contracts
+  NowPlayingView --> NowPlayingViewModel
 ```
 
 ## Contracts — `packages/contracts/src/index.ts`
@@ -71,76 +78,54 @@ classDiagram
 | Type | Key properties / purpose |
 | --- | --- |
 | `ProviderId` | `mock \| music-assistant \| spotify`; provider identity. |
-| `SessionTrackCount` | Literal `10`; required session size. |
-| `SessionStatus` | `ready \| playing \| paused \| stopped \| completed`. |
-| `SessionPreparationPhase` | Searching, resolving, checking playability, and one-time shuffle phases. |
-| `SessionPreparationProgress` | `phase`, `resolvedTrackCount`, `requiredTrackCount`. |
-| `PrepareSessionRequest` | `moodPrompt`, `providerId`. |
-| `Track` | Provider-neutral track IDs, title, artist, album, duration, optional year/artwork. |
-| `PlaybackDevice` | `id`, `providerId`, `name`, optional `model`. |
-| `SessionSnapshot` | Public session state: `id`, provider, prompt, status, current track/number, total, device, position, timestamps; deliberately excludes the queue. |
+| `SessionTrackCount` | Literal `10`; required mix size. |
+| `Track` | Provider-neutral track IDs, title, artist, album, duration, optional tags and artwork. |
+| `MoodSearchRequest` | Internal curation input: `moodPrompt`, `requiredTrackCount`. |
+| `MoodSearchResult` | Internal JSON result: candidate `tracks` and `matchedThemes`; not returned to the browser. |
+| `PrepareSessionRequest` | Public request: `moodPrompt`, `providerId`. |
+| `SessionSnapshot` | Public state: current track/number, total, status, position, device, timestamps; excludes queue. |
 | `PrepareSessionResponse` | `{ session: SessionSnapshot }`. |
-| `SessionCommand` | `play \| pause \| stop \| reset`. |
-| `SessionCommandRequest` | `sessionId`, `command`. |
-| `SessionCommandResponse` | `command`, `session` (nullable; reset clears it). |
-
-These are shared TypeScript data shapes, not yet HTTP request validators or a generated API schema.
+| `SessionCommandRequest / Response` | Session ID and `play \| pause \| stop \| reset`; response contains a nullable public snapshot. |
+| `PlaybackDevice` | Provider-neutral device identity, name, optional model. |
 
 ## Frontend — `apps/web/src`
 
-| Area | Responsibility / key functions and properties |
+| Area | Responsibility / key functions |
 | --- | --- |
-| `main.tsx` | Browser entry point; mounts the React app. |
-| `App.tsx` | UI state owner: `activeView`, `session`, `moodResetVersion`; `openPreparedSession`, `handleSessionCommand`. |
-| `types.ts` | Frontend-only `ViewId` navigation type. |
-| `views/MoodView.tsx` | Mood form and mock preparation UI; `submitMood`, `updateMood`, `openSession`; timed quirky progress steps. |
-| `views/NowPlayingView.tsx` | Current track, album-art placeholder, play/pause, stop, session progress, reset; emits typed commands. |
-| `views/SettingsView.tsx` | Local provider selector and preview-only Music Assistant fields; no provider connection or persistence. |
-| `components/BrandHeader.tsx` | SIDE A brand header. |
-| `components/PrimaryNavigation.tsx` | Metro-style Mood / Now / Settings pivot navigation. |
-| `components/PlaybackIcon.tsx` | Reusable Metro-inspired playback glyphs. |
-| `styles/global.css` | Phone-first shell, typography, palette, and shared layout. |
-| `styles/mood.css`, `now-playing.css`, `settings.css` | View-specific styling. |
+| `App.tsx` | Owns active tab, public session snapshot, API errors, preparation/start/command handlers, and one-second polling while playing. |
+| `services/lynxApi.ts` | Typed JSON calls to prepare, retrieve, and command session endpoints. |
+| `views/MoodView.tsx` | Mood prompt, Ctrl+Enter submit, quirky preparation messages, ready/resume CTA, and API error feedback. |
+| `views/NowPlayingView.tsx` | Current artwork and metadata, play/pause, stop, progress, and reset. |
+| `views/SettingsView.tsx` | Mock / Music Assistant settings and separate MA connection/player discovery. |
+| `models/sessionViewModel.ts` | `toNowPlayingViewModel(session)` maps snapshot metadata and derives progress percentage. |
+| `components/PrimaryNavigation.tsx` | Metro-inspired Mood / Now / Settings pivot tabs. |
 
-## Models and local mock service — `apps/web/src/models`
+## Backend — `apps/api/src`
 
-| Module | Key function / shape |
+| Module | Responsibility / key functions |
 | --- | --- |
-| `mockSession.ts` | `createMockSessionSnapshot(request)` produces a fixed in-memory preview; `applyMockSessionCommand(session, request)` applies play/pause/stop locally or returns `null` for reset/mismatched IDs. |
-| `sessionViewModel.ts` | `NowPlayingViewModel` is the display shape; `toNowPlayingViewModel(session)` maps the current snapshot and derives clamped track count/progress percent. |
+| `server.ts` | Fastify routes: `GET /api/health`, `POST /api/sessions/prepare`, `GET /api/sessions/:sessionId`, `POST /api/sessions/:sessionId/commands`, plus MA connection routes. |
+| `mockMoodSearchService.ts` | `MoodSearchService` interface and deterministic keyword, genre, year, and stable tie-break mock implementation. No model or network call. |
+| `mockCatalogue.ts` | Server-side track fixtures. |
+| `mockSessionService.ts` | Validates mock provider, requires ten distinct playable tracks, shuffles once, owns private queue, returns only snapshots, and simulates track progression/completion. |
+| `musicAssistantProvider.ts` | Separate MA connection check and player discovery; not used by mood curation or session playback. |
 
-These helpers are currently imported directly by `App`; there is no separate API client, repository, or backend service layer yet. The preview snapshot is sample data (including “Uyire” and track 3 of 10), not a prepared ten-track queue.
+## Request and data flow
 
-## API and runtime
+1. The mood form sends `{ moodPrompt, providerId: "mock" }` to `POST /api/sessions/prepare`.
+2. `MockSessionService` calls the `MoodSearchService` boundary with a required count of ten.
+3. `MockMoodSearchService` ranks local fixture tracks using prompt keywords, genre/year rules, and deterministic tie-breaks. It returns an internal `MoodSearchResult` JSON object.
+4. The session service verifies ten distinct playable tracks, shuffles exactly once, and stores the complete queue in a private in-memory map.
+5. The API returns `{ session }`, containing only the current track and progress. The browser never gets the queue or candidate result.
+6. Play, pause, stop, reset, and session retrieval use HTTP JSON endpoints. While playing, the browser polls once per second; the backend advances tracks according to simulated durations.
 
-| Component | Current state |
-| --- | --- |
-| `apps/api/src/server.ts` | Fastify server; `GET /api/health` returns `{ status: "ok", service: "lynx-api" }`; no session or provider endpoints. |
-| `apps/web/vite.config.ts` | Vite frontend configuration and development API proxy. |
-| Root npm workspaces | `packages/contracts`, `apps/api`, `apps/web`; root scripts coordinate development, build, and typecheck. |
+The service contract makes a future Gemini-backed search adapter replaceable without changing the session contract or UI. A real implementation should keep prompt interpretation/candidate selection behind `MoodSearchService`, and still pass all results through catalogue resolution, playability checks, and exact-ten validation.
 
-## Planned boundaries
+## Current limits and next architecture steps
 
-| Planned component | Responsibility |
-| --- | --- |
-| Session/application service | Validate a mood request; coordinate candidate generation, search, resolution, playability checks, exactly-ten enforcement, one-time shuffle, and queue ownership. |
-| Provider interface + mock adapter | Generic catalogue search, track resolution, device discovery, and playback; mock fixture implementation for v0.1. |
-| Future MA / Spotify adapters | Implement the provider-neutral operations in later releases; no real integration in v0.1. |
-| Persistence repository (SQLite) | Persist and restore session, current track, queue position, and playback state. |
-| WebSocket event channel | Publish state, progress, track-change, and completion events to the UI. |
-| Frontend API/session client | Replace direct mock helper calls with typed HTTP commands and session restoration/subscription. |
-| Docker Compose / PWA | Planned local orchestration / installable app direction; neither is implemented. |
-
-## Data flow today and target
-
-**Today:** Mood form → timed local preparation animation → typed `PrepareSessionRequest` → `App` creates a sample `SessionSnapshot` → `NowPlayingView` maps it to `NowPlayingViewModel` → typed command callback updates the local snapshot. Settings remain local UI state.
-
-**Target:** Mood form → backend session service → provider-neutral candidate/search/resolve checks → exactly ten distinct playable tracks → shuffle once and retain private queue → persist session → return public `SessionSnapshot` → UI receives typed playback events and progress. The client never receives or browses the full queue.
-
-## Product constraints represented by the design
-
-- Start only when exactly ten distinct playable tracks are available; never silently start a shorter set.
-- Keep the queue hidden and backend-owned; expose only current track and session progress.
-- Provide play, pause/resume, and stop; no skip, next, previous, or replay.
-- Use mood input with deterministic/mock generation; no listening history, past feedback, likes, dislikes, or personalisation.
-- Simulated playback is not audio streaming; MA and Spotify are future adapters.
+- The mock generator is deterministic rules, not an AI model; results come from local fixtures.
+- Session queues live only in API process memory. Browser refresh can retain the displayed snapshot only for the lifetime of the React app; there is no session recovery endpoint/discovery flow after reload, and API restart clears sessions.
+- Simulated playback has no audio stream. The configured MA connection and discovered players do not affect mood sessions.
+- Runtime contracts are TypeScript types; request schemas/validation are currently hand-written in the routes.
+- SQLite session repository, WebSocket playback events, provider-neutral playback/device interfaces, MA and Spotify session adapters, Docker Compose, and PWA support are planned.
+- v0.1 product rules remain: exactly ten distinct playable tracks, one shuffle, hidden queue, no skip/next/previous/replay, and no listening-history or feedback personalisation.

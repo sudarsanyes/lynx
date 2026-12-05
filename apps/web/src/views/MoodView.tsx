@@ -1,11 +1,13 @@
 import "../styles/mood.css";
 import { useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
 import type {
   PrepareSessionRequest,
   ProviderId,
   SessionPreparationPhase,
   SessionPreparationProgress,
+  SessionStatus,
+  SessionSnapshot,
 } from "@lynx/contracts";
 
 type PreparationState = "idle" | "preparing" | "ready";
@@ -42,65 +44,112 @@ const preparationSteps: SessionPreparationProgress[] = [
 
 type MoodViewProps = {
   resetVersion: number;
-  onQueueReady: (request: PrepareSessionRequest) => void;
+  sessionStatus: SessionStatus | null;
+  onPrepareMood: (request: PrepareSessionRequest) => Promise<SessionSnapshot>;
+  onStartSession: (sessionId: string) => Promise<void>;
+  onResumeQueue: () => void;
+  actionError: string | null;
 };
 
-export function MoodView({ resetVersion, onQueueReady }: MoodViewProps) {
+export function MoodView({
+  resetVersion,
+  sessionStatus,
+  onPrepareMood,
+  onStartSession,
+  onResumeQueue,
+  actionError,
+}: MoodViewProps) {
   const [mood, setMood] = useState("");
   const [preparationState, setPreparationState] =
     useState<PreparationState>("idle");
-  const [progress, setProgress] =
-    useState<SessionPreparationProgress | null>(null);
+  const [progressIndex, setProgressIndex] = useState(0);
+  const [preparedSessionId, setPreparedSessionId] = useState<string | null>(null);
+  const [preparationError, setPreparationError] = useState<string | null>(null);
 
   useEffect(() => {
     if (preparationState !== "preparing") {
       return;
     }
 
-    const progressTimers = preparationSteps.map((step, index) =>
-      window.setTimeout(
-        () => setProgress(step),
-        index * 900,
-      ),
+    const progressTimer = window.setInterval(
+      () => setProgressIndex((index) => (index + 1) % preparationSteps.length),
+      700,
     );
-    const readyTimer = window.setTimeout(
-      () => setPreparationState("ready"),
-      preparationSteps.length * 900,
-    );
-
-    return () => {
-      progressTimers.forEach(window.clearTimeout);
-      window.clearTimeout(readyTimer);
-    };
+    return () => window.clearInterval(progressTimer);
   }, [preparationState]);
 
   useEffect(() => {
     setMood("");
-    setProgress(null);
+    setProgressIndex(0);
+    setPreparedSessionId(null);
+    setPreparationError(null);
     setPreparationState("idle");
   }, [resetVersion]);
 
+  async function beginPreparation() {
+    const moodPrompt = mood.trim();
+    if (!moodPrompt || preparationState !== "idle") return;
+
+    setPreparationError(null);
+    setProgressIndex(0);
+    setPreparationState("preparing");
+    const request: PrepareSessionRequest = {
+      moodPrompt,
+      providerId: "mock" satisfies ProviderId,
+    };
+
+    try {
+      const session = await onPrepareMood(request);
+      setPreparedSessionId(session.id);
+      setPreparationState("ready");
+    } catch (error) {
+      setPreparationError(
+        error instanceof Error ? error.message : "Could not prepare your mood mix.",
+      );
+      setPreparationState("idle");
+    }
+  }
+
   function submitMood(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (mood.trim() && preparationState === "idle") {
-      setProgress(preparationSteps[0]);
-      setPreparationState("preparing");
+    void beginPreparation();
+  }
+
+  function handlePromptKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.ctrlKey && event.key === "Enter") {
+      event.preventDefault();
+      void beginPreparation();
     }
   }
 
   function updateMood(value: string) {
     setMood(value);
-    setProgress(null);
+    setPreparedSessionId(null);
+    setPreparationError(null);
     setPreparationState("idle");
   }
 
-  function openSession() {
-    const request: PrepareSessionRequest = {
-      moodPrompt: mood.trim(),
-      providerId: "mock" satisfies ProviderId,
-    };
-    onQueueReady(request);
+  function activateReadyAction() {
+    if (canResumeQueue) {
+      onResumeQueue();
+    } else if (sessionStatus === "ready" && preparedSessionId) {
+      void onStartSession(preparedSessionId);
+    } else {
+      void beginPreparation();
+    }
   }
+
+  const canResumeQueue =
+    sessionStatus === "playing" || sessionStatus === "paused" || sessionStatus === "stopped";
+  const readyActionLabel = canResumeQueue
+    ? sessionStatus === "playing" ? "back to the groove" : "resume the groove"
+    : sessionStatus === "completed" ? "make another mood mix" : "start my mood mix";
+  const readyMessage = canResumeQueue
+    ? sessionStatus === "playing"
+      ? "your ten-track mix is already playing."
+      : "your queue is waiting right where you left it."
+    : "ten tracks, lined up and ready.";
+  const progress: SessionPreparationProgress = preparationSteps[progressIndex];
 
   return (
     <section className="view-panel mood-view" aria-labelledby="mood-title">
@@ -122,6 +171,8 @@ export function MoodView({ resetVersion, onQueueReady }: MoodViewProps) {
             id="mood-prompt"
             value={mood}
             onChange={(event) => updateMood(event.target.value)}
+            onKeyDown={handlePromptKeyDown}
+            aria-keyshortcuts="Control+Enter"
             placeholder="e.g. 90s tamil, mellow and nostalgic"
             rows={2}
             disabled={preparationState === "preparing"}
@@ -136,7 +187,7 @@ export function MoodView({ resetVersion, onQueueReady }: MoodViewProps) {
           </button>
         </div>
 
-        {preparationState === "preparing" && progress && (
+        {preparationState === "preparing" && (
           <div className="preparation-status" role="status" aria-live="polite">
             <span className="preparation-spinner" aria-hidden="true" />
             <span>
@@ -150,23 +201,31 @@ export function MoodView({ resetVersion, onQueueReady }: MoodViewProps) {
           </div>
         )}
 
+        {preparationError && (
+          <p className="preparation-error" role="alert">{preparationError}</p>
+        )}
+
+        {actionError && (
+          <p className="preparation-error" role="alert">{actionError}</p>
+        )}
+
         {preparationState === "ready" && (
           <>
             <div className="preparation-status queue-ready" role="status">
               <span className="queue-ready-mark" aria-hidden="true">
                 ✓
               </span>
-              <span>ten tracks, lined up and ready.</span>
+              <span>{readyMessage}</span>
             </div>
             <p className="queue-preview-note">
-              mock queue preview · backend wiring comes next
+              mock search · ten tracks kept offstage
             </p>
             <button
               className="ready-action"
               type="button"
-              onClick={openSession}
+              onClick={activateReadyAction}
             >
-              open now playing <span aria-hidden="true">→</span>
+              {readyActionLabel} <span aria-hidden="true">→</span>
             </button>
           </>
         )}

@@ -2,13 +2,13 @@
 
 **SIDE A** is a focused music-listening experience powered by **LYNX**, its provider-neutral curation and playback engine. Describe a mood, receive a complete set of ten distinct playable tracks, and listen through a deliberately linear session.
 
-> **Project status:** The initial monorepo scaffold is in place: a React/Vite frontend with Mood, Now Playing, and Settings screens, plus a Fastify API health endpoint. Mood submission shows timed progress, then opens an in-memory mock session. Reset clears it and returns to Mood. No backend queue or playback is created yet. Architecture and stack below describe the agreed direction, not shipped capabilities.
+> **Project status:** The React/Vite three-tab frontend calls a Fastify API for mood-session preparation and play, pause, stop, and reset commands. A deterministic mock mood-search service selects candidates from the local catalogue, and the backend validates, shuffles once, and privately owns the ten-track queue. Playback is simulated; the API keeps sessions in memory, so a backend restart loses them. Settings can separately connect to Music Assistant and discover players, but MA does not provide mood-session search or playback yet.
 
 ## What v0.1 is
 
 v0.1 is a complete, usable frontend and backend built around a simulated music provider. It demonstrates the full journey—from a mood prompt to an uninterrupted listening session—without requiring a Music Assistant server, Spotify account, provider credentials, or real external playback.
 
-The mock provider exposes generic provider-style APIs for catalogue search, track resolution, device discovery, and playback. It returns deterministic fixture data so the same mood and catalogue produce predictable candidates. The provider interface is designed so real adapters can be added later without coupling the product flow to a vendor.
+The mock mood-search service accepts a typed prompt request and returns an internal `MoodSearchResult` JSON object containing candidate tracks and matched themes. It uses deterministic keyword, genre, and year matching against fixture data; it makes no AI or network calls. The session API does not expose that result or the queue: it returns a public `SessionSnapshot` with the current track and progress. This curation service boundary can later be implemented by Gemini or another model without changing the session contract.
 
 ## The v0.1 listening flow
 
@@ -17,11 +17,11 @@ The mock provider exposes generic provider-style APIs for catalogue search, trac
 3. Catalogue search and track resolution turn candidates into playable track records.
 4. The backend validates that it has **exactly ten distinct playable tracks**. It must not silently start a shorter session. If it cannot resolve ten, it reports a clear error and asks for another attempt.
 5. The backend shuffles the ten tracks exactly once and owns the resulting queue for the lifetime of the session. The queue is hidden from the listener; the interface shows the current track and session progress, not a browsable upcoming-track list.
-6. The listener selects a simulated playback device.
+6. The listener can select a simulated playback device (the current mock session starts without device selection).
 7. The listener starts playback, pauses, resumes, or stops. The frontend receives progress and playback-state events, and the backend automatically advances through the hidden queue.
 8. The session ends when the tenth track completes.
 
-Sessions persist across a page refresh. The backend remains the source of truth for the session, current track, queue position, and playback state; the frontend reconnects and restores the current session after reload.
+While the API process is running, its in-memory session map is the source of truth for the queue, current track, position, and playback state. The browser polls the session endpoint while playback runs. Refresh recovery and durable persistence are not implemented yet; restarting the API loses active sessions.
 
 ### Playback controls and boundaries
 
@@ -60,7 +60,7 @@ The frontend never owns or receives the full queue. Playback decisions and queue
 | Local orchestration | Docker Compose |
 | App-like experience | PWA direction |
 
-These choices describe the planned v0.1 architecture. They are not yet evidence of implemented or verified runtime behavior.
+React, TypeScript, Vite, Node.js, TypeScript, and Fastify are implemented. SQLite, WebSocket events, Docker Compose, and PWA packaging remain planned.
 
 ## Run the scaffold
 
@@ -70,7 +70,7 @@ Requires Node.js 22.12 or newer and npm. From the repository root:
 2. Run npm run dev.
 3. Open http://localhost:5173.
 
-The frontend runs on port 5173, and the API runs on port 3001. The frontend dev server proxies API requests to the backend. The only API route currently implemented is GET /api/health; it returns a basic service status. The frontend has Mood, Now Playing, and Settings tabs. Mood submission cycles through playful preparation messages and opens an in-memory mock session. Reset clears the preview and returns to Mood. No backend queue is created, provider is connected, or audio is streamed.
+The frontend runs on port 5173, and the API runs on port 3001. The frontend dev server proxies API requests to the backend. `GET /api/health` reports API status. `POST /api/sessions/prepare` accepts `{ moodPrompt, providerId: "mock" }`; the backend's mock search service matches candidates and the session service returns `{ session }`. The internal candidate result is typed JSON, while the full shuffled queue stays private in the API process. Session GET and command routes drive simulated playback and automatic progression. Sessions are not durable across API restarts, playback updates use one-second HTTP polling, and no real audio is streamed. Settings can separately connect to Music Assistant and discover devices; its token is kept in API-process memory and is never returned to the browser. MA search, queue submission, and playback are not wired into sessions.
 
 Useful commands:
 
@@ -112,4 +112,4 @@ Real provider integrations are future work and are explicitly outside v0.1.
 
 ## Current status
 
-The three-tab frontend is in place with local preview interactions, typed session commands, and a view-model mapping from shared contracts. The backend still exposes only its health endpoint. Mood preparation and playback controls use a mock client model; no backend queue exists yet. The public session contract omits the private queue and exposes only the current track and progress. Provider connections, real playback, database persistence, WebSocket events, Docker Compose, and PWA functionality are not implemented yet.
+The three-tab metro-inspired frontend uses API-backed mock sessions and a Now Playing view-model mapping. The mock mood-search service, private backend queue, exact-ten validation, one-time shuffle, simulated controls, and timed track progression are implemented. Settings supports a separate Music Assistant connection check and player discovery; the token stays only in API-process memory and clears from the form. MA-backed sessions, persistent SQLite storage, WebSocket events, Docker Compose, and PWA functionality remain unimplemented.

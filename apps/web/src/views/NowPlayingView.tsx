@@ -11,12 +11,14 @@ type NowPlayingViewProps = {
   session: SessionSnapshot | null;
   onCommand: (request: SessionCommandRequest) => void;
   onOpenMood: () => void;
+  errorMessage: string | null;
 };
 
 export function NowPlayingView({
   session,
   onCommand,
   onOpenMood,
+  errorMessage,
 }: NowPlayingViewProps) {
   const activeSession = session;
   if (!activeSession) {
@@ -42,6 +44,7 @@ export function NowPlayingView({
 
   return (
     <section className="view-panel now-playing-view" aria-label="Now Playing">
+      {errorMessage && <p className="playback-error" role="alert">{errorMessage}</p>}
       <div
         className="album-art"
         role="img"
@@ -78,6 +81,7 @@ export function NowPlayingView({
             className="icon-control"
             type="button"
             onClick={() => sendCommand(isPlaying ? "pause" : "play")}
+            disabled={viewModel.status === "completed"}
             aria-label={isPlaying ? "Pause" : "Play"}
           >
             <PlaybackIcon name={isPlaying ? "pause" : "play"} />
@@ -86,7 +90,7 @@ export function NowPlayingView({
             className="icon-control"
             type="button"
             onClick={() => sendCommand("stop")}
-            disabled={viewModel.status === "stopped"}
+            disabled={viewModel.status === "stopped" || viewModel.status === "completed"}
             aria-label="Stop"
           >
             <PlaybackIcon name="stop" />

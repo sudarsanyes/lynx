@@ -129,6 +129,13 @@
   text-transform: lowercase;
 }
 
+.preparation-error {
+  margin: 14px 0 0;
+  color: #ff9a9a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .ready-action {
   display: inline-flex;
   align-items: center;

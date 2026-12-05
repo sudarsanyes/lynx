@@ -2,6 +2,13 @@
   padding-top: clamp(42px, 7vh, 64px);
 }
 
+.playback-error {
+  margin: 0 0 14px;
+  color: #ff9a9a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .album-art {
   position: relative;
   width: min(100%, 286px);

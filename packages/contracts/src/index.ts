@@ -24,6 +24,12 @@ export interface PrepareSessionRequest {
   providerId: ProviderId;
 }
 
+/** Internal generator input; shared so mock and future AI adapters use the same shape. */
+export interface MoodSearchRequest {
+  moodPrompt: string;
+  requiredTrackCount: SessionTrackCount;
+}
+
 export interface Track {
   id: string;
   providerId: ProviderId;
@@ -31,9 +37,17 @@ export interface Track {
   title: string;
   artist: string;
   album: string;
+  genre?: string;
+  language?: string;
   releaseYear?: number;
   durationMs: number;
   artworkUrl?: string | null;
+}
+
+/** Internal candidate result passed to the backend session service; never returned as the public queue. */
+export interface MoodSearchResult {
+  tracks: Track[];
+  matchedThemes: string[];
 }
 
 export interface PlaybackDevice {
@@ -42,6 +56,30 @@ export interface PlaybackDevice {
   name: string;
   model?: string;
 }
+
+export interface MusicAssistantConnectRequest {
+  serverAddress: string;
+  port: number;
+  accessToken: string;
+}
+
+export interface MusicAssistantPlayer {
+  id: string;
+  name: string;
+  available: boolean;
+  playbackState?: string;
+}
+
+export type MusicAssistantConnectionStatus =
+  | { connected: false }
+  | {
+      connected: true;
+      serverAddress: string;
+      port: number;
+      serverName: string;
+      serverVersion: string;
+      players: MusicAssistantPlayer[];
+    };
 
 /**
  * Public client snapshot. The backend owns the queue and deliberately returns
