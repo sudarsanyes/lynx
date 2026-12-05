@@ -129,6 +129,45 @@
   text-transform: lowercase;
 }
 
+.stream-diagnostics {
+  display: grid;
+  gap: 7px;
+  margin: 14px 0 0 30px;
+  padding-left: 10px;
+  border-left: 1px solid #444;
+}
+
+.stream-diagnostic-row {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.stream-diagnostic-label {
+  color: #777;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.stream-diagnostic-value {
+  color: #b8b8b8;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+code.stream-diagnostic-value {
+  font-family: var(--font-family, inherit);
+}
+
+.stream-diagnostic-link {
+  color: #b8b8b8;
+  text-decoration: underline;
+  text-decoration-color: #555;
+  text-underline-offset: 2px;
+}
+
 .preparation-error {
   margin: 14px 0 0;
   color: #ff9a9a;

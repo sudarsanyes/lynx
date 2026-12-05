@@ -13,7 +13,7 @@ import { MockMoodSearchService } from "./mockMoodSearchService.js";
 import { MockSessionService } from "./mockSessionService.js";
 
 const app = Fastify({ logger: true });
-const mockSessionService = new MockSessionService(new MockMoodSearchService());
+const sessionService = new MockSessionService(new MockMoodSearchService());
 
 app.get("/api/health", async () => ({
   status: "ok",
@@ -55,13 +55,14 @@ app.post("/api/sessions/prepare", async (request, reply) => {
   if (
     !body ||
     typeof body.moodPrompt !== "string" ||
-    body.providerId !== "mock"
+    (body.providerId !== "mock" && body.providerId !== "music-assistant") ||
+    (body.selectedDeviceId !== undefined && body.selectedDeviceId !== null && typeof body.selectedDeviceId !== "string")
   ) {
-    return reply.code(400).send({ error: "A mood prompt and the mock provider are required." });
+    return reply.code(400).send({ error: "A mood prompt and supported music provider are required." });
   }
 
   try {
-    return await mockSessionService.prepare(body as unknown as PrepareSessionRequest);
+    return await sessionService.prepare(body as unknown as PrepareSessionRequest);
   } catch (error) {
     const message = error instanceof Error
       ? error.message
@@ -71,7 +72,13 @@ app.post("/api/sessions/prepare", async (request, reply) => {
 });
 
 app.get<{ Params: { sessionId: string } }>("/api/sessions/:sessionId", async (request, reply) => {
-  const session = mockSessionService.get(request.params.sessionId);
+  let session;
+  try {
+    session = await sessionService.get(request.params.sessionId);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not read playback status.";
+    return reply.code(502).send({ error: message });
+  }
   if (!session) return reply.code(404).send({ error: "Session not found." });
   return { session };
 });
@@ -83,10 +90,15 @@ app.post<{ Params: { sessionId: string }; Body: { command?: unknown } }>(
     if (command !== "play" && command !== "pause" && command !== "stop" && command !== "reset") {
       return reply.code(400).send({ error: "Unsupported session command." });
     }
-    return mockSessionService.command({
-      sessionId: request.params.sessionId,
-      command: command as SessionCommand,
-    });
+    try {
+      return await sessionService.command({
+        sessionId: request.params.sessionId,
+        command: command as SessionCommand,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not control playback.";
+      return reply.code(502).send({ error: message });
+    }
   },
 );
 

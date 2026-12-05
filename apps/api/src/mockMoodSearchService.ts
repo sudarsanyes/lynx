@@ -27,8 +27,20 @@ const moodRules: MoodRule[] = [
   },
   {
     theme: "nostalgic",
-    pattern: /\b(nostalgic|nostalgia|old|classic|throwback|90s|2000s)\b/i,
+    pattern: /\b(nostalgic|nostalgia|old|classic|throwback)\b/i,
     maxYear: 2018,
+  },
+  {
+    theme: "90s",
+    pattern: /\b(90s|1990s|nineties)\b/i,
+    minYear: 1990,
+    maxYear: 1999,
+  },
+  {
+    theme: "2000s",
+    pattern: /\b(2000s|noughties)\b/i,
+    minYear: 2000,
+    maxYear: 2009,
   },
   {
     theme: "rainy",
@@ -38,7 +50,12 @@ const moodRules: MoodRule[] = [
   {
     theme: "energetic",
     pattern: /\b(energetic|upbeat|dance|party|fast|workout|lively|pump(?:ed)?)\b/i,
-    genres: ["Dance", "Electronic", "Pop"],
+    genres: ["Dance", "Electronic", "Pop", "Mass", "Rock", "Motivation"],
+  },
+  {
+    theme: "motivational",
+    pattern: /\b(motivat(?:e|ed|ing|ional)|inspir(?:e|ed|ing)|hopeful|confident|strong|uplifting)\b/i,
+    genres: ["Motivation", "Mass", "Rock", "Pop"],
   },
   {
     theme: "folk",
@@ -63,7 +80,7 @@ function stableTieBreak(prompt: string, trackId: string): number {
     ((hash * 31) + character.charCodeAt(0)) >>> 0, 7);
 }
 
-function scoreTrack(track: Track, prompt: string, terms: string[], activeRules: MoodRule[]): number {
+function scoreTrack(track: Track, terms: string[], activeRules: MoodRule[]): number {
   const text = [track.title, track.artist, track.album, track.genre, track.language]
     .filter(Boolean)
     .join(" ")
@@ -79,7 +96,7 @@ function scoreTrack(track: Track, prompt: string, terms: string[], activeRules: 
   return score;
 }
 
-/** Deterministic keyword and genre matching over local fixtures; makes no AI or network calls. */
+/** Local mock mood analyzer; returns a ranked 20-track shortlist for provider resolution. */
 export class MockMoodSearchService implements MoodSearchService {
   async search(request: MoodSearchRequest): Promise<MoodSearchResult> {
     const prompt = request.moodPrompt.trim();
@@ -89,7 +106,10 @@ export class MockMoodSearchService implements MoodSearchService {
     if (
       !Number.isInteger(request.requiredTrackCount) ||
       request.requiredTrackCount < 1 ||
-      request.requiredTrackCount > mockCatalogue.length
+      request.requiredTrackCount > mockCatalogue.length ||
+      !Number.isInteger(request.candidateCount) ||
+      request.candidateCount < request.requiredTrackCount ||
+      request.candidateCount > mockCatalogue.length
     ) {
       throw new Error("The requested mix size is not available in the mock catalogue.");
     }
@@ -98,12 +118,12 @@ export class MockMoodSearchService implements MoodSearchService {
     const terms = prompt.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((term) => term.length >= 3);
     const tracks = [...mockCatalogue]
       .sort((left, right) => {
-        const scoreDelta = scoreTrack(right, prompt, terms, activeRules)
-          - scoreTrack(left, prompt, terms, activeRules);
+        const scoreDelta = scoreTrack(right, terms, activeRules)
+          - scoreTrack(left, terms, activeRules);
         if (scoreDelta) return scoreDelta;
         return stableTieBreak(prompt, left.id) - stableTieBreak(prompt, right.id);
       })
-      .slice(0, request.requiredTrackCount);
+      .slice(0, request.candidateCount);
 
     return {
       tracks,

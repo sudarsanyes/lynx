@@ -1,5 +1,5 @@
 import "../styles/mood.css";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import type {
   PrepareSessionRequest,
@@ -7,7 +7,9 @@ import type {
   SessionPreparationPhase,
   SessionPreparationProgress,
   SessionStatus,
+  PlaybackDevice,
   SessionSnapshot,
+  Track,
 } from "@lynx/contracts";
 
 type PreparationState = "idle" | "preparing" | "ready";
@@ -42,8 +44,22 @@ const preparationSteps: SessionPreparationProgress[] = [
   },
 ];
 
+function getDirectTrackUrl(track: Track): string | null {
+  const [provider] = track.providerTrackId.split("://", 1);
+  if (provider.split("--", 1)[0] !== "ytmusic") return null;
+  const trackId = track.providerTrackId.match(/\/track\/([^/?#]+)/)?.[1];
+  return trackId
+    ? `https://music.youtube.com/watch?v=${encodeURIComponent(trackId)}`
+    : null;
+}
+
 type MoodViewProps = {
   resetVersion: number;
+  configurationVersion: number;
+  providerId: Extract<ProviderId, "music-assistant" | "mock">;
+  selectedDeviceId: string | null;
+  currentTrack: Track | null;
+  selectedDevice: PlaybackDevice | null;
   sessionStatus: SessionStatus | null;
   onPrepareMood: (request: PrepareSessionRequest) => Promise<SessionSnapshot>;
   onStartSession: (sessionId: string) => Promise<void>;
@@ -53,6 +69,11 @@ type MoodViewProps = {
 
 export function MoodView({
   resetVersion,
+  configurationVersion,
+  providerId,
+  selectedDeviceId,
+  currentTrack,
+  selectedDevice,
   sessionStatus,
   onPrepareMood,
   onStartSession,
@@ -65,6 +86,11 @@ export function MoodView({
   const [progressIndex, setProgressIndex] = useState(0);
   const [preparedSessionId, setPreparedSessionId] = useState<string | null>(null);
   const [preparationError, setPreparationError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const configurationVersionRef = useRef(configurationVersion);
+  configurationVersionRef.current = configurationVersion;
+  const preparedSessionIdRef = useRef(preparedSessionId);
+  preparedSessionIdRef.current = preparedSessionId;
 
   useEffect(() => {
     if (preparationState !== "preparing") {
@@ -84,7 +110,17 @@ export function MoodView({
     setPreparedSessionId(null);
     setPreparationError(null);
     setPreparationState("idle");
+    setStarting(false);
   }, [resetVersion]);
+
+  useEffect(() => {
+    setPreparedSessionId(null);
+    setPreparationState("idle");
+    setStarting(false);
+    setPreparationError(preparedSessionIdRef.current
+      ? "settings changed · give this mood mix a fresh lineup for the selected source."
+      : null);
+  }, [configurationVersion]);
 
   async function beginPreparation() {
     const moodPrompt = mood.trim();
@@ -93,16 +129,20 @@ export function MoodView({
     setPreparationError(null);
     setProgressIndex(0);
     setPreparationState("preparing");
+    const requestConfigurationVersion = configurationVersionRef.current;
     const request: PrepareSessionRequest = {
       moodPrompt,
-      providerId: "mock" satisfies ProviderId,
+      providerId,
+      selectedDeviceId,
     };
 
     try {
       const session = await onPrepareMood(request);
+      if (configurationVersionRef.current !== requestConfigurationVersion) return;
       setPreparedSessionId(session.id);
       setPreparationState("ready");
     } catch (error) {
+      if (configurationVersionRef.current !== requestConfigurationVersion) return;
       setPreparationError(
         error instanceof Error ? error.message : "Could not prepare your mood mix.",
       );
@@ -133,7 +173,8 @@ export function MoodView({
     if (canResumeQueue) {
       onResumeQueue();
     } else if (sessionStatus === "ready" && preparedSessionId) {
-      void onStartSession(preparedSessionId);
+      setStarting(true);
+      void onStartSession(preparedSessionId).finally(() => setStarting(false));
     } else {
       void beginPreparation();
     }
@@ -175,7 +216,7 @@ export function MoodView({
             aria-keyshortcuts="Control+Enter"
             placeholder="e.g. 90s tamil, mellow and nostalgic"
             rows={2}
-            disabled={preparationState === "preparing"}
+            disabled={preparationState === "preparing" || starting}
           />
           <button
             className="prompt-submit"
@@ -218,14 +259,56 @@ export function MoodView({
               <span>{readyMessage}</span>
             </div>
             <p className="queue-preview-note">
-              mock search · ten tracks kept offstage
+              {providerId === "music-assistant"
+                ? "music assistant · ten playable tracks kept offstage"
+                : "mock source · ten tracks kept offstage"}
             </p>
+            {providerId === "music-assistant" && currentTrack && (
+              <div className="stream-diagnostics" aria-label="Music Assistant playback details">
+                <p className="stream-diagnostic-row">
+                  <span className="stream-diagnostic-label">track</span>
+                  <span className="stream-diagnostic-value">
+                    {currentTrack.title} · {currentTrack.artist}
+                  </span>
+                </p>
+                <p className="stream-diagnostic-row">
+                  <span className="stream-diagnostic-label">source uri</span>
+                  <code className="stream-diagnostic-value">{currentTrack.providerTrackId}</code>
+                </p>
+                {getDirectTrackUrl(currentTrack) && (
+                  <p className="stream-diagnostic-row">
+                    <span className="stream-diagnostic-label">youtube music</span>
+                    <a
+                      className="stream-diagnostic-value stream-diagnostic-link"
+                      href={getDirectTrackUrl(currentTrack) ?? undefined}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {getDirectTrackUrl(currentTrack)}
+                    </a>
+                  </p>
+                )}
+                <p className="stream-diagnostic-row">
+                  <span className="stream-diagnostic-label">ma player</span>
+                  <span className="stream-diagnostic-value">
+                    {selectedDevice?.name ?? "not selected"}
+                  </span>
+                </p>
+              </div>
+            )}
+            {starting && (
+              <div className="preparation-status" role="status" aria-live="polite">
+                <span className="preparation-spinner" aria-hidden="true" />
+                <span>sending the lineup to the listening room…</span>
+              </div>
+            )}
             <button
               className="ready-action"
               type="button"
               onClick={activateReadyAction}
+              disabled={starting}
             >
-              {readyActionLabel} <span aria-hidden="true">→</span>
+              {starting ? "starting the mix…" : readyActionLabel} <span aria-hidden="true">→</span>
             </button>
           </>
         )}

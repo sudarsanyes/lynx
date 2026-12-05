@@ -1,5 +1,6 @@
 export type ProviderId = "mock" | "music-assistant" | "spotify";
 export type SessionTrackCount = 10;
+export type MoodSearchCandidateCount = 20;
 export type SessionStatus =
   | "ready"
   | "playing"
@@ -22,12 +23,14 @@ export interface SessionPreparationProgress {
 export interface PrepareSessionRequest {
   moodPrompt: string;
   providerId: ProviderId;
+  selectedDeviceId?: string | null;
 }
 
 /** Internal generator input; shared so mock and future AI adapters use the same shape. */
 export interface MoodSearchRequest {
   moodPrompt: string;
   requiredTrackCount: SessionTrackCount;
+  candidateCount: MoodSearchCandidateCount;
 }
 
 export interface Track {
@@ -44,7 +47,7 @@ export interface Track {
   artworkUrl?: string | null;
 }
 
-/** Internal candidate result passed to the backend session service; never returned as the public queue. */
+/** Exactly twenty internal mock-analyzer suggestions passed to provider resolution; never returned to the browser. */
 export interface MoodSearchResult {
   tracks: Track[];
   matchedThemes: string[];

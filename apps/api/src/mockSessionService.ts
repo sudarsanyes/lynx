@@ -8,11 +8,19 @@ import type {
   Track,
 } from "@lynx/contracts";
 import type { MoodSearchService } from "./mockMoodSearchService.js";
+import {
+  commandMusicAssistantQueue,
+  getMusicAssistantQueueState,
+  getMusicAssistantStatus,
+  playMusicAssistantTrack,
+  resolveMusicAssistantCandidate,
+} from "./musicAssistantProvider.js";
 
 interface StoredMockSession {
   snapshot: SessionSnapshot;
   queue: Track[];
   lastAdvancedAt: number;
+  selectedDeviceId: string | null;
 }
 
 function shuffleOnce(tracks: Track[]): Track[] {
@@ -31,21 +39,47 @@ export class MockSessionService {
   constructor(private readonly moodSearch: MoodSearchService) {}
 
   async prepare(request: PrepareSessionRequest): Promise<PrepareSessionResponse> {
-    if (request.providerId !== "mock") {
-      throw new Error("This session endpoint currently supports the mock provider only.");
-    }
-
     const result = await this.moodSearch.search({
       moodPrompt: request.moodPrompt,
       requiredTrackCount: 10,
+      candidateCount: 20,
     });
-    const distinctPlayableTracks = Array.from(
-      new Map(result.tracks
-        .filter((track) => track.durationMs > 0)
-        .map((track) => [track.providerTrackId, track])).values(),
-    );
+
+    let distinctPlayableTracks: Track[];
+    let selectedDevice: SessionSnapshot["selectedDevice"] = null;
+    let selectedDeviceId: string | null = null;
+
+    if (request.providerId === "music-assistant") {
+      const connection = getMusicAssistantStatus();
+      if (!connection.connected) {
+        throw new Error("Connect Music Assistant in Settings before preparing a mix.");
+      }
+      selectedDeviceId = request.selectedDeviceId ?? null;
+      const player = connection.players.find((item) => item.id === selectedDeviceId && item.available);
+      if (!player || !selectedDeviceId) {
+        throw new Error("Choose an available Music Assistant playback device in Settings.");
+      }
+      selectedDevice = {
+        id: player.id,
+        providerId: "music-assistant",
+        name: player.name,
+      };
+      distinctPlayableTracks = await resolveTenMusicAssistantTracks(result.tracks);
+    } else if (request.providerId === "mock") {
+      distinctPlayableTracks = Array.from(
+        new Map(result.tracks
+          .slice(0, 10)
+          .filter((track) => track.durationMs > 0)
+          .map((track) => [track.providerTrackId, track])).values(),
+      );
+    } else {
+      throw new Error("This provider is not available yet.");
+    }
 
     if (distinctPlayableTracks.length !== 10) {
+      if (request.providerId === "music-assistant") {
+        throw new Error(`Music Assistant resolved only ${distinctPlayableTracks.length} of 10 distinct playable tracks. No partial mix was queued.`);
+      }
       throw new Error("A complete mix could not be prepared. Ten distinct playable tracks are required.");
     }
 
@@ -53,36 +87,67 @@ export class MockSessionService {
     const now = Date.now();
     const timestamp = new Date(now).toISOString();
     const snapshot: SessionSnapshot = {
-      id: `mock-session-${crypto.randomUUID()}`,
-      providerId: "mock",
+      id: `${request.providerId}-session-${crypto.randomUUID()}`,
+      providerId: request.providerId,
       moodPrompt: request.moodPrompt.trim(),
       status: "ready",
       currentTrack: queue[0],
       currentTrackNumber: 1,
       totalTracks: 10,
-      selectedDevice: null,
+      selectedDevice,
       positionMs: 0,
       createdAt: timestamp,
       updatedAt: timestamp,
     };
 
-    this.sessions.set(snapshot.id, { snapshot, queue, lastAdvancedAt: now });
+    this.sessions.set(snapshot.id, { snapshot, queue, lastAdvancedAt: now, selectedDeviceId });
     return { session: snapshot };
   }
 
-  get(sessionId: string): SessionSnapshot | null {
+  async get(sessionId: string): Promise<SessionSnapshot | null> {
     const stored = this.sessions.get(sessionId);
     if (!stored) return null;
+    if (stored.snapshot.providerId === "music-assistant" && stored.selectedDeviceId) {
+      await this.refreshMusicAssistantState(stored);
+      return stored.snapshot;
+    }
     this.advanceIfPlaying(stored, Date.now());
     return stored.snapshot;
   }
 
-  command(request: SessionCommandRequest): SessionCommandResponse {
+  async command(request: SessionCommandRequest): Promise<SessionCommandResponse> {
     const stored = this.sessions.get(request.sessionId);
     if (!stored) return { command: request.command, session: null };
 
     const now = Date.now();
-    this.advanceIfPlaying(stored, now);
+    if (stored.snapshot.providerId === "mock") this.advanceIfPlaying(stored, now);
+
+    if (stored.snapshot.providerId === "music-assistant" && stored.selectedDeviceId) {
+      if (request.command === "reset") {
+        await commandMusicAssistantQueue(stored.selectedDeviceId, "stop");
+        await commandMusicAssistantQueue(stored.selectedDeviceId, "clear");
+        this.sessions.delete(request.sessionId);
+        return { command: request.command, session: null };
+      }
+
+      if (request.command === "play") {
+        if (stored.snapshot.status === "ready" || stored.snapshot.status === "stopped") {
+          await playMusicAssistantTrack(stored.selectedDeviceId, stored.queue[0]);
+          if (stored.snapshot.status === "stopped") {
+            stored.snapshot = {
+              ...stored.snapshot,
+              currentTrack: stored.queue[0],
+              currentTrackNumber: 1,
+              positionMs: 0,
+            };
+          }
+        } else {
+          await commandMusicAssistantQueue(stored.selectedDeviceId, "play");
+        }
+      } else {
+        await commandMusicAssistantQueue(stored.selectedDeviceId, request.command);
+      }
+    }
 
     if (request.command === "reset") {
       this.sessions.delete(request.sessionId);
@@ -108,6 +173,68 @@ export class MockSessionService {
     };
     stored.lastAdvancedAt = now;
     return { command: request.command, session: stored.snapshot };
+  }
+
+  private async refreshMusicAssistantState(stored: StoredMockSession): Promise<void> {
+    if (!stored.selectedDeviceId || stored.snapshot.status !== "playing") return;
+    const remote = await getMusicAssistantQueueState(stored.selectedDeviceId);
+    if (!remote) return;
+
+    const now = Date.now();
+    const currentTrackNumber = stored.snapshot.currentTrackNumber;
+    const currentTrack = stored.queue[currentTrackNumber - 1];
+
+    if (remote.state === "playing" || remote.state === "paused") {
+      stored.snapshot = {
+        ...stored.snapshot,
+        status: remote.state,
+        positionMs: remote.elapsedTimeMs,
+        updatedAt: new Date(now).toISOString(),
+      };
+      stored.lastAdvancedAt = now;
+      return;
+    }
+
+    if (remote.state !== "idle") return;
+
+    const elapsedEstimate = stored.snapshot.positionMs + Math.max(0, now - stored.lastAdvancedAt);
+    const elapsedMs = Math.max(remote.elapsedTimeMs, elapsedEstimate);
+    const trackFinished = elapsedMs >= currentTrack.durationMs - 1_500;
+    if (trackFinished && currentTrackNumber === stored.queue.length) {
+      stored.snapshot = {
+        ...stored.snapshot,
+        status: "completed",
+        positionMs: currentTrack.durationMs,
+        updatedAt: new Date(now).toISOString(),
+      };
+      return;
+    }
+
+    if (trackFinished) {
+      const nextTrackNumber = currentTrackNumber + 1;
+      const nextTrack = stored.queue[nextTrackNumber - 1];
+      await playMusicAssistantTrack(stored.selectedDeviceId, nextTrack);
+      stored.snapshot = {
+        ...stored.snapshot,
+        status: "playing",
+        currentTrack: nextTrack,
+        currentTrackNumber: nextTrackNumber,
+        positionMs: 0,
+        updatedAt: new Date(now).toISOString(),
+      };
+      stored.lastAdvancedAt = now;
+      return;
+    }
+
+    // Allow MA a short startup window before treating an idle queue as an external stop.
+    if (now - stored.lastAdvancedAt > 30_000) {
+      stored.snapshot = {
+        ...stored.snapshot,
+        status: "stopped",
+        positionMs: remote.elapsedTimeMs,
+        updatedAt: new Date(now).toISOString(),
+      };
+    }
   }
 
   private advanceIfPlaying(stored: StoredMockSession, now: number): void {
@@ -138,4 +265,25 @@ export class MockSessionService {
     };
     stored.lastAdvancedAt = now;
   }
+}
+
+async function resolveTenMusicAssistantTracks(candidates: Track[]): Promise<Track[]> {
+  const resolved: Track[] = [];
+  const seen = new Set<string>();
+  const batchSize = 4;
+
+  for (let offset = 0; offset < candidates.length && resolved.length < 10; offset += batchSize) {
+    const batch = await Promise.all(
+      candidates.slice(offset, offset + batchSize).map(resolveMusicAssistantCandidate),
+    );
+
+    for (const track of batch) {
+      if (!track || seen.has(track.providerTrackId)) continue;
+      seen.add(track.providerTrackId);
+      resolved.push(track);
+      if (resolved.length === 10) break;
+    }
+  }
+
+  return resolved;
 }

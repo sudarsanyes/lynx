@@ -1,5 +1,5 @@
 import "../styles/settings.css";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type {
   MusicAssistantConnectRequest,
@@ -9,13 +9,26 @@ import type {
 
 type Provider = Extract<ProviderId, "music-assistant" | "mock">;
 
-export function SettingsView() {
-  const [provider, setProvider] = useState<Provider>("music-assistant");
+type SettingsViewProps = {
+  providerId: Provider;
+  selectedDeviceId: string | null;
+  onProviderChange: (providerId: Provider) => void;
+  onDeviceChange: (deviceId: string | null) => void;
+};
+
+export function SettingsView({
+  providerId,
+  selectedDeviceId,
+  onProviderChange,
+  onDeviceChange,
+}: SettingsViewProps) {
   const [serverAddress, setServerAddress] = useState("192.168.2.2");
   const [port, setPort] = useState("8095");
   const [accessToken, setAccessToken] = useState("");
   const [connection, setConnection] = useState<MusicAssistantConnectionStatus>({ connected: false });
-  const [selectedPlayerId, setSelectedPlayerId] = useState("");
+  const selectedPlayerId = selectedDeviceId ?? "";
+  const selectedDeviceIdRef = useRef(selectedDeviceId);
+  selectedDeviceIdRef.current = selectedDeviceId;
   const [connectionState, setConnectionState] = useState<"idle" | "connecting" | "error">("idle");
   const [connectionMessage, setConnectionMessage] = useState("");
 
@@ -32,8 +45,10 @@ export function SettingsView() {
         if (result.connected) {
           setServerAddress(result.serverAddress ?? "192.168.2.2");
           setPort(String(result.port ?? 8095));
-          const firstAvailable = result.players.find((player) => player.available);
-          setSelectedPlayerId(firstAvailable?.id ?? "");
+          const preferredPlayer = result.players.find(
+            (player) => player.id === selectedDeviceIdRef.current && player.available,
+          );
+          onDeviceChange(preferredPlayer?.id ?? null);
           setConnectionMessage(
             `connected to ${result.serverName ?? "Music Assistant"} · ${result.serverVersion ?? ""}`,
           );
@@ -69,8 +84,10 @@ export function SettingsView() {
       const connected = result as unknown as Extract<MusicAssistantConnectionStatus, { connected: true }>;
       setConnection(connected);
       setAccessToken("");
-      const firstAvailable = connected.players.find((player) => player.available);
-      setSelectedPlayerId(firstAvailable?.id ?? "");
+      const preferredPlayer = connected.players.find(
+        (player) => player.id === selectedDeviceId && player.available,
+      );
+      onDeviceChange(preferredPlayer?.id ?? null);
       setConnectionState("idle");
       setConnectionMessage(
         `connected to ${connected.serverName} · ${connected.serverVersion}`,
@@ -86,7 +103,7 @@ export function SettingsView() {
   async function disconnectProvider() {
     await fetch("/api/providers/music-assistant/connection", { method: "DELETE" });
     setConnection({ connected: false });
-    setSelectedPlayerId("");
+    onDeviceChange(null);
     setConnectionState("idle");
     setConnectionMessage("disconnected · your queue is still safe in its own little corner");
   }
@@ -100,8 +117,8 @@ export function SettingsView() {
         <select
           id="provider"
           className="provider-heading-select"
-          value={provider}
-          onChange={(event) => setProvider(event.target.value as Provider)}
+          value={providerId}
+          onChange={(event) => onProviderChange(event.target.value as Provider)}
         >
           <option value="music-assistant">music assistant</option>
           <option value="mock">mock provider</option>
@@ -109,7 +126,7 @@ export function SettingsView() {
         <span className="provider-chevron" aria-hidden="true" />
       </div>
 
-      {provider === "music-assistant" ? (
+      {providerId === "music-assistant" ? (
         <form className="settings-form" onSubmit={connectToProvider}>
           <div className="field-group">
             <label className="field-label" htmlFor="ma-address">
@@ -161,10 +178,12 @@ export function SettingsView() {
               <select
                 id="ma-player"
                 value={selectedPlayerId}
-                onChange={(event) => setSelectedPlayerId(event.target.value)}
+                onChange={(event) => onDeviceChange(event.target.value || null)}
                 disabled={!connection.players.length}
               >
-                {!connection.players.length && <option value="">no players found</option>}
+                {connection.players.length
+                  ? <option value="">choose a playback device</option>
+                  : <option value="">no players found</option>}
                 {connection.players.map((player) => (
                   <option key={player.id} value={player.id} disabled={!player.available}>
                     {player.name}{player.available ? "" : " · unavailable"}
@@ -198,13 +217,13 @@ export function SettingsView() {
           </p>
           {connection.connected && (
             <p className="settings-note">
-              player selection is local for now · session playback wiring is the next provider step
+              mood mixes search this provider and play through the selected device
             </p>
           )}
         </form>
       ) : (
         <p className="mock-provider-note">
-          The mock provider uses a local catalogue and simulated playback.
+          The mock source uses the local catalogue and simulated playback.
         </p>
       )}
     </section>

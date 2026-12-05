@@ -7,17 +7,73 @@ import { NowPlayingView } from "./views/NowPlayingView";
 import { SettingsView } from "./views/SettingsView";
 import type {
   PrepareSessionRequest,
+  ProviderId,
   SessionCommandRequest,
   SessionSnapshot,
 } from "@lynx/contracts";
 import type { ViewId } from "./types";
 import "./styles/global.css";
 
+type PlaybackProvider = Extract<ProviderId, "music-assistant" | "mock">;
+
+function readSavedProvider(): PlaybackProvider {
+  try {
+    return window.localStorage.getItem("lynx.providerId") === "mock"
+      ? "mock"
+      : "music-assistant";
+  } catch {
+    return "music-assistant";
+  }
+}
+
+function readSavedDeviceId(): string | null {
+  try {
+    return window.localStorage.getItem("lynx.musicAssistantDeviceId");
+  } catch {
+    return null;
+  }
+}
+
 export function App() {
   const [activeView, setActiveView] = useState<ViewId>("mood");
+  const [providerId, setProviderId] = useState<PlaybackProvider>(readSavedProvider);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(readSavedDeviceId);
+  const [configurationVersion, setConfigurationVersion] = useState(0);
   const [session, setSession] = useState<SessionSnapshot | null>(null);
   const [moodResetVersion, setMoodResetVersion] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("lynx.providerId", providerId);
+    } catch {
+      // Settings still work for this browser session when storage is unavailable.
+    }
+  }, [providerId]);
+
+  useEffect(() => {
+    try {
+      if (selectedDeviceId) {
+        window.localStorage.setItem("lynx.musicAssistantDeviceId", selectedDeviceId);
+      } else {
+        window.localStorage.removeItem("lynx.musicAssistantDeviceId");
+      }
+    } catch {
+      // Settings still work for this browser session when storage is unavailable.
+    }
+  }, [selectedDeviceId]);
+
+  function changeProvider(nextProviderId: Extract<ProviderId, "music-assistant" | "mock">) {
+    if (nextProviderId === providerId) return;
+    setProviderId(nextProviderId);
+    setConfigurationVersion((version) => version + 1);
+  }
+
+  function changeDevice(nextDeviceId: string | null) {
+    if (nextDeviceId === selectedDeviceId) return;
+    setSelectedDeviceId(nextDeviceId);
+    setConfigurationVersion((version) => version + 1);
+  }
 
   useEffect(() => {
     if (!session || session.status !== "playing") {
@@ -87,6 +143,11 @@ export function App() {
         <div className="view-slot" hidden={activeView !== "mood"}>
           <MoodView
             resetVersion={moodResetVersion}
+            configurationVersion={configurationVersion}
+            providerId={providerId}
+            selectedDeviceId={selectedDeviceId}
+            currentTrack={session?.currentTrack ?? null}
+            selectedDevice={session?.selectedDevice ?? null}
             sessionStatus={session?.status ?? null}
             onPrepareMood={prepareMood}
             onStartSession={startSession}
@@ -103,7 +164,12 @@ export function App() {
           />
         </div>
         <div className="view-slot" hidden={activeView !== "settings"}>
-          <SettingsView />
+          <SettingsView
+            providerId={providerId}
+            selectedDeviceId={selectedDeviceId}
+            onProviderChange={changeProvider}
+            onDeviceChange={changeDevice}
+          />
         </div>
       </main>
     </div>

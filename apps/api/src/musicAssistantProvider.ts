@@ -2,6 +2,7 @@ import type {
   MusicAssistantConnectRequest,
   MusicAssistantConnectionStatus,
   MusicAssistantPlayer,
+  Track,
 } from "@lynx/contracts";
 
 interface MusicAssistantApiPlayer {
@@ -36,12 +37,27 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-async function readJson(response: Response): Promise<unknown> {
+function parseJson(text: string): unknown {
   try {
-    return await response.json();
+    return JSON.parse(text) as unknown;
   } catch {
     return null;
   }
+}
+
+function commandError(payload: unknown, fallbackText: string): string {
+  const body = record(payload);
+  const error = body?.error;
+  if (typeof error === "string" && error.trim()) return error.trim();
+  const nestedError = record(error);
+  for (const value of [
+    nestedError?.message,
+    body?.message,
+    body?.details,
+  ]) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return fallbackText.trim().slice(0, 500);
 }
 
 async function runCommand(
@@ -69,16 +85,20 @@ async function runCommand(
     throw new Error("Could not reach the Music Assistant API. Check the address and port.");
   }
 
-  const payload = await readJson(response);
+  const responseText = await response.text();
+  const payload = parseJson(responseText);
   const body = record(payload);
   if (response.status === 401 || response.status === 403) {
     throw new Error("Music Assistant rejected the access token or its permissions.");
   }
   if (!response.ok) {
-    throw new Error(`Music Assistant API returned HTTP ${response.status}.`);
+    const detail = commandError(payload, responseText);
+    throw new Error(
+      `Music Assistant API returned HTTP ${response.status}${detail ? `: ${detail}` : "."}`,
+    );
   }
   if (body?.error) {
-    throw new Error("Music Assistant could not complete the requested API command.");
+    throw new Error(`Music Assistant could not complete the requested API command: ${commandError(payload, "")}`);
   }
   return body && "result" in body ? body.result : payload;
 }
@@ -130,7 +150,7 @@ export async function connectToMusicAssistant(
     throw new Error(`Music Assistant server info returned HTTP ${infoResponse.status}.`);
   }
 
-  const info = record(await readJson(infoResponse));
+  const info = record(parseJson(await infoResponse.text()));
   if (!info) {
     throw new Error("The address responded, but did not return Music Assistant server information.");
   }
@@ -172,4 +192,159 @@ export function getMusicAssistantStatus(): MusicAssistantConnectionStatus {
 
 export function disconnectMusicAssistant(): void {
   activeConnection = null;
+}
+
+function requireConnection(): MusicAssistantConnection {
+  if (!activeConnection) {
+    throw new Error("Connect Music Assistant in Settings before preparing or playing this mix.");
+  }
+  return activeConnection;
+}
+
+function normalizedTitle(value: string): string {
+  return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+function parseTrackArtists(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (typeof item === "string") return [item];
+    const artist = record(item);
+    return typeof artist?.name === "string" ? [artist.name] : [];
+  });
+}
+
+function parseTrackImages(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined;
+  for (const item of value) {
+    const image = record(item);
+    if (typeof image?.path === "string" && /^https?:\/\//i.test(image.path)) {
+      return image.path;
+    }
+  }
+  return undefined;
+}
+
+function mapMusicAssistantTrack(value: unknown, candidate: Track): Track | null {
+  const item = record(value);
+  if (!item || item.is_playable === false) return null;
+
+  const title = typeof item.name === "string" ? item.name : "";
+  const uri = typeof item.uri === "string" ? item.uri : "";
+  const durationMs = typeof item.duration === "number" ? item.duration * 1_000 : 0;
+  if (!title || !uri || durationMs <= 0) return null;
+
+  const album = record(item.album);
+  const artists = parseTrackArtists(item.artists ?? item.artist);
+  const artistName = artists.join(", ") || candidate.artist;
+  const albumName = typeof album?.name === "string"
+    ? album.name
+    : typeof item.album === "string" ? item.album : candidate.album;
+  const images = parseTrackImages(record(item.metadata)?.images);
+
+  return {
+    id: `ma-${encodeURIComponent(uri)}`,
+    providerId: "music-assistant",
+    providerTrackId: uri,
+    title,
+    artist: artistName,
+    album: albumName,
+    genre: candidate.genre,
+    language: candidate.language,
+    releaseYear: typeof item.year === "number" ? item.year : candidate.releaseYear,
+    durationMs,
+    artworkUrl: images ?? candidate.artworkUrl,
+  };
+}
+
+/** Resolve one analyzer candidate against the connected Music Assistant search index. */
+export async function resolveMusicAssistantCandidate(candidate: Track): Promise<Track | null> {
+  const connection = requireConnection();
+  const result = await runCommand(
+    makeBaseUrl(connection.serverAddress, connection.port),
+    connection.accessToken,
+    "music/search",
+    {
+      search_query: `${candidate.title} ${candidate.artist}`,
+      media_types: ["track"],
+      limit: 5,
+    },
+  );
+
+  const candidates = Array.isArray(record(result)?.tracks)
+    ? record(result)?.tracks as unknown[]
+    : Array.isArray(result) ? result : [];
+  const targetTitle = normalizedTitle(candidate.title);
+  const matching = candidates.find((item) => {
+    const track = record(item);
+    if (!track || typeof track.name !== "string") return false;
+    const resultTitle = normalizedTitle(track.name);
+    return resultTitle === targetTitle || resultTitle.includes(targetTitle) || targetTitle.includes(resultTitle);
+  });
+
+  return matching ? mapMusicAssistantTrack(matching, candidate) : null;
+}
+
+/** Send only the current LYNX queue item to MA and start that one stream. */
+export async function playMusicAssistantTrack(playerId: string, track: Track): Promise<void> {
+  const connection = requireConnection();
+  if (track.providerId !== "music-assistant" || !track.providerTrackId) {
+    throw new Error("Music Assistant playback requires a resolved track URI.");
+  }
+  await runCommand(
+    makeBaseUrl(connection.serverAddress, connection.port),
+    connection.accessToken,
+    "player_queues/play_media",
+    {
+      queue_id: playerId,
+      media: track.providerTrackId,
+      option: "replace",
+    },
+  );
+}
+
+export type MusicAssistantQueueCommand = "play" | "pause" | "stop" | "clear";
+
+export async function commandMusicAssistantQueue(
+  playerId: string,
+  command: MusicAssistantQueueCommand,
+): Promise<void> {
+  const connection = requireConnection();
+  await runCommand(
+    makeBaseUrl(connection.serverAddress, connection.port),
+    connection.accessToken,
+    `player_queues/${command}`,
+    { queue_id: playerId },
+  );
+}
+
+export interface MusicAssistantQueueState {
+  state: string;
+  elapsedTimeMs: number;
+}
+
+/** Read the state and position of the one current MA stream; LYNX owns track order. */
+export async function getMusicAssistantQueueState(
+  playerId: string,
+): Promise<MusicAssistantQueueState | null> {
+  const connection = requireConnection();
+  const result = await runCommand(
+    makeBaseUrl(connection.serverAddress, connection.port),
+    connection.accessToken,
+    "player_queues/all",
+  );
+  const queues = Array.isArray(result)
+    ? result
+    : Object.values(record(result) ?? {});
+  const queue = queues.map(record).find((item) =>
+    item?.queue_id === playerId || item?.player_id === playerId,
+  );
+  if (!queue) return null;
+
+  const elapsedTime = typeof queue.elapsed_time === "number" ? queue.elapsed_time : 0;
+  return {
+    state: typeof queue.state === "string" ? queue.state.toLowerCase() : "idle",
+    elapsedTimeMs: Math.max(0, elapsedTime * 1_000),
+  };
 }
