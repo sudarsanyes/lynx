@@ -21,9 +21,11 @@
 html,
 body,
 #root {
+  width: 100%;
   min-width: 320px;
   min-height: 100%;
   margin: 0;
+  overflow-x: clip;
 }
 
 body {
@@ -49,12 +51,15 @@ select:focus-visible {
 
 .app-shell {
   display: flex;
-  width: min(430px, 100%);
+  width: 100%;
+  max-width: 430px;
+  min-width: 0;
   min-height: 100vh;
   min-height: 100svh;
   flex-direction: column;
   margin: 0 auto;
-  padding: max(26px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+  padding: max(26px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  overflow-x: clip;
   background: #000;
 }
 
@@ -108,12 +113,16 @@ select:focus-visible {
 
 .main-content {
   display: flex;
+  width: 100%;
   flex: 1;
+  min-width: 0;
 }
 
 .view-slot {
   display: flex;
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
   justify-content: center;
 }
 
@@ -123,6 +132,8 @@ select:focus-visible {
 
 .view-panel {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .visually-hidden {

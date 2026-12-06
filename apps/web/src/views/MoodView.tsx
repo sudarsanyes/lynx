@@ -1,5 +1,5 @@
 import "../styles/mood.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import type {
   PrepareSessionRequest,
@@ -54,6 +54,17 @@ function getDirectTrackUrl(track: Track): string | null {
     : null;
 }
 
+function QueueReadyMark() {
+  return (
+    <span className="queue-ready-mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32" focusable="false">
+        <circle cx="16" cy="16" r="14" />
+        <path d="m9 16.5 4.5 4.5L23 11.5" />
+      </svg>
+    </span>
+  );
+}
+
 type MoodViewProps = {
   resetVersion: number;
   configurationVersion: number;
@@ -92,10 +103,19 @@ export function MoodView({
   const [preparedSessionId, setPreparedSessionId] = useState<string | null>(null);
   const [preparationError, setPreparationError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [promptFocused, setPromptFocused] = useState(false);
+  const promptInputRef = useRef<HTMLTextAreaElement>(null);
   const configurationVersionRef = useRef(configurationVersion);
   configurationVersionRef.current = configurationVersion;
   const preparedSessionIdRef = useRef(preparedSessionId);
   preparedSessionIdRef.current = preparedSessionId;
+
+  useLayoutEffect(() => {
+    const promptInput = promptInputRef.current;
+    if (!promptInput) return;
+    promptInput.style.height = "auto";
+    promptInput.style.height = `${promptInput.scrollHeight}px`;
+  }, [mood, promptFocused]);
 
   useEffect(() => {
     if (preparationState !== "preparing") {
@@ -209,6 +229,33 @@ export function MoodView({
 
   return (
     <section className="view-panel mood-view" aria-labelledby="mood-title">
+      {providerId === "music-assistant" && (
+        <div className="mood-device-picker">
+          <label className="mood-device-label" htmlFor="mood-playback-device">
+            playback device
+          </label>
+          <select
+            id="mood-playback-device"
+            value={selectedDeviceId ?? ""}
+            onChange={(event) => onDeviceChange(event.target.value || null)}
+            disabled={!hasAvailableMusicAssistantPlayer}
+          >
+            {!musicAssistantConnection.connected ? (
+              <option value="">connect music assistant in settings</option>
+            ) : !hasAvailableMusicAssistantPlayer ? (
+              <option value="">no available playback devices</option>
+            ) : (
+              <option value="">choose a playback device</option>
+            )}
+            {musicAssistantConnection.connected && musicAssistantConnection.players.map((player) => (
+              <option key={player.id} value={player.id} disabled={!player.available}>
+                {player.name}{player.available ? "" : " · unavailable"}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       <h1 className="page-title" id="mood-title">
         what are
         <br />
@@ -218,46 +265,21 @@ export function MoodView({
       </h1>
 
       <form className="mood-form" onSubmit={submitMood}>
-        {providerId === "music-assistant" && (
-          <div className="mood-device-picker">
-            <label className="mood-device-label" htmlFor="mood-playback-device">
-              playback device
-            </label>
-            <select
-              id="mood-playback-device"
-              value={selectedDeviceId ?? ""}
-              onChange={(event) => onDeviceChange(event.target.value || null)}
-              disabled={!hasAvailableMusicAssistantPlayer}
-            >
-              {!musicAssistantConnection.connected ? (
-                <option value="">connect music assistant in settings</option>
-              ) : !hasAvailableMusicAssistantPlayer ? (
-                <option value="">no available playback devices</option>
-              ) : (
-                <option value="">choose a playback device</option>
-              )}
-              {musicAssistantConnection.connected && musicAssistantConnection.players.map((player) => (
-                <option key={player.id} value={player.id} disabled={!player.available}>
-                  {player.name}{player.available ? "" : " · unavailable"}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
         <label className="visually-hidden" htmlFor="mood-prompt">
           Describe your mood
         </label>
         <div className="prompt-composer">
-          <span className="composer-caret" aria-hidden="true" />
           <textarea
             id="mood-prompt"
+            ref={promptInputRef}
             value={mood}
             onChange={(event) => updateMood(event.target.value)}
             onKeyDown={handlePromptKeyDown}
+            onFocus={() => setPromptFocused(true)}
+            onBlur={() => setPromptFocused(false)}
             aria-keyshortcuts="Control+Enter"
-            placeholder="e.g. 90s tamil, mellow and nostalgic"
-            rows={2}
+            placeholder={promptFocused ? "mellow & nostalgic" : "share your mood · we’ll curate a surprise mix"}
+            rows={1}
             disabled={preparationState === "preparing" || starting}
           />
           <button
@@ -271,16 +293,27 @@ export function MoodView({
         </div>
 
         {preparationState === "preparing" && (
-          <div className="preparation-status" role="status" aria-live="polite">
-            <span className="preparation-spinner" aria-hidden="true" />
-            <span>
-              {preparationMessages[progress.phase]}
-              <span className="visually-hidden">
-                {" "}
-                {progress.resolvedTrackCount} of {progress.requiredTrackCount}
-                tracks resolved.
+          <div className="preparation-progress-block">
+            <div className="preparation-status" role="status" aria-live="polite">
+              <span className="preparation-spinner" aria-hidden="true" />
+              <span className="preparation-copy">
+                <span>{preparationMessages[progress.phase]}</span>
+                <span className="preparation-step">
+                  {progress.resolvedTrackCount} of {progress.requiredTrackCount} tracks · step {progressIndex + 1} of {preparationSteps.length}
+                </span>
               </span>
-            </span>
+            </div>
+            <div
+              className="preparation-progress-bar"
+              role="progressbar"
+              aria-label="Mood mix preparation"
+              aria-valuemin={0}
+              aria-valuemax={preparationSteps.length}
+              aria-valuenow={progressIndex + 1}
+              aria-valuetext={`${progressIndex + 1} of ${preparationSteps.length} steps`}
+            >
+              <span style={{ width: `${((progressIndex + 1) / preparationSteps.length) * 100}%` }} />
+            </div>
           </div>
         )}
 
@@ -295,9 +328,7 @@ export function MoodView({
         {preparationState === "ready" && (
           <>
             <div className="preparation-status queue-ready" role="status">
-              <span className="queue-ready-mark" aria-hidden="true">
-                ✓
-              </span>
+              <QueueReadyMark />
               <span>{readyMessage}</span>
             </div>
             <p className="queue-preview-note">
@@ -307,19 +338,14 @@ export function MoodView({
             </p>
             {providerId === "music-assistant" && currentTrack && (
               <div className="stream-diagnostics" aria-label="Music Assistant playback details">
-                <p className="stream-diagnostic-row">
-                  <span className="stream-diagnostic-label">track</span>
-                  <span className="stream-diagnostic-value">
-                    {currentTrack.title} · {currentTrack.artist}
-                  </span>
-                </p>
-                <p className="stream-diagnostic-row">
-                  <span className="stream-diagnostic-label">source uri</span>
-                  <code className="stream-diagnostic-value">{currentTrack.providerTrackId}</code>
-                </p>
+                <span className="stream-diagnostic-value">
+                  {currentTrack.title} · {currentTrack.artist}
+                </span>
+                <span className="stream-diagnostic-separator" aria-hidden="true">•</span>
+                <code className="stream-diagnostic-value">{currentTrack.providerTrackId}</code>
                 {getDirectTrackUrl(currentTrack) && (
-                  <p className="stream-diagnostic-row">
-                    <span className="stream-diagnostic-label">youtube music</span>
+                  <>
+                    <span className="stream-diagnostic-separator" aria-hidden="true">•</span>
                     <a
                       className="stream-diagnostic-value stream-diagnostic-link"
                       href={getDirectTrackUrl(currentTrack) ?? undefined}
@@ -328,14 +354,10 @@ export function MoodView({
                     >
                       {getDirectTrackUrl(currentTrack)}
                     </a>
-                  </p>
+                  </>
                 )}
-                <p className="stream-diagnostic-row">
-                  <span className="stream-diagnostic-label">ma player</span>
-                  <span className="stream-diagnostic-value">
-                    {selectedDevice?.name ?? "not selected"}
-                  </span>
-                </p>
+                <span className="stream-diagnostic-separator" aria-hidden="true">•</span>
+                <span className="stream-diagnostic-value">♪ {selectedDevice?.name ?? "no player selected"}</span>
               </div>
             )}
             {starting && (
@@ -355,10 +377,10 @@ export function MoodView({
           </>
         )}
 
-        {hasResumableSession && preparationState !== "ready" && (
+        {hasResumableSession && preparationState === "idle" && (
           <>
             <div className="preparation-status queue-ready" role="status">
-              <span className="queue-ready-mark" aria-hidden="true">✓</span>
+              <QueueReadyMark />
               <span>{readyMessage}</span>
             </div>
             <button
