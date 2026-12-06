@@ -1,6 +1,6 @@
 # SIDE A / LYNX — Architecture Design
 
-> **Current status:** The frontend sends mood prompts and the selected provider/device to Fastify. A deterministic local analyzer returns 20 suggestions. For Music Assistant, LYNX resolves ten playable tracks, shuffles once, and keeps the sequence in its private backend queue. MA receives only the current track URI; LYNX advances to the next item when that stream finishes. The mock provider simulates playback. SQLite and WebSocket events remain future work.
+> **Current status:** The phone-first React app sends mood prompts and provider/device selection to Fastify. A deterministic local analyzer returns 20 suggestions. For Music Assistant, LYNX resolves ten playable tracks, shuffles once, and keeps the sequence in its private backend queue. MA receives only the current track URI; LYNX advances to the next item when that stream finishes. The mock provider simulates playback. The browser stores connection settings and the active session ID locally; a refresh restores the session while the API process is still running. SQLite and WebSocket events remain future work.
 
 ## System map
 
@@ -9,81 +9,121 @@ classDiagram
   direction TB
   class App {
     activeView: ViewId
+    providerId: mock | music-assistant
+    selectedDeviceId: string | null
     session: SessionSnapshot | null
+    musicAssistantConnection: MusicAssistantConnectionStatus
+    actionError: string | null
+    restoreSavedSession()
     prepareMood(request)
     startSession(sessionId)
     handleSessionCommand(request)
-    pollPlayingSession()
+    changeProvider(nextProviderId)
+    changeDevice(nextDeviceId)
+    useEffects: persistence / restore / polling
   }
   class MoodView {
     mood: string
     preparationState: idle | preparing | ready
     preparedSessionId: string | null
     beginPreparation()
-    CtrlEnter submits prompt
+    Enter / CtrlEnter submits prompt
+    focusMoodPrompt()
+    handleMoodTitleKeyDown(event)
+    activateReadyAction()
+    MA-only device picker
+    animated four-step progress
+    ready / resume action
   }
   class NowPlayingView {
     session: SessionSnapshot | null
-    playPauseStopReset()
+    play / pause / stop / reset
+    current-track elapsed / remaining
+    approximate queue time remaining
   }
-  class LynxApiClient {
+  class LynxApiModule {
     prepareSession(request)
     getSession(sessionId)
     sendSessionCommand(request)
   }
   class SettingsView {
     providerId: mock | music-assistant
-    selectedDeviceId: string | null
-    onProviderChange(providerId)
-    onDeviceChange(deviceId)
+    serverAddress / port / accessToken
+    connection status / player list
+    localStorage: MA config + reconnect flag
+    connectToProvider()
+    restoreConnection()
+    clearSavedToken()
+    disconnectProvider()
+  }
+  class FastifyRoutes {
+    GET health / MA status / session
+    POST MA connect / prepare / command
+    DELETE MA connection
+  }
+  class MoodSearchService {
+    search(request): MoodSearchResult
   }
   class MockMoodSearchService {
-    search(request): MoodSearchResult
-    keywordGenreDecadeMatching()
+    deterministic keyword / theme ranking
+    stable tie-break by prompt and track ID
   }
   class MockSessionService {
     prepare(request): PrepareSessionResponse
     get(sessionId): SessionSnapshot
     command(request): SessionCommandResponse
     private sessions: Map~id, queue + snapshot~
-    shuffleOnce()
+    withQueueRemaining(session)
+    advanceIfPlaying(session, now)
+    refreshMusicAssistantState(session)
     resolveTenMusicAssistantTracks(candidates)
-    advanceMockPlayback()
-    refreshMusicAssistantQueueState()
   }
-  class MusicAssistantProvider {
+  class MAProviderModule {
+    connectToMusicAssistant(config)
+    getMusicAssistantStatus()
+    disconnectMusicAssistant()
     resolveMusicAssistantCandidate(track)
     playMusicAssistantTrack(playerId, track)
     commandMusicAssistantQueue(playerId, command)
     getMusicAssistantQueueState(playerId)
-  }
-  class MockCatalogue {
-    mockCatalogue: Track[]
   }
   class NowPlayingViewModel {
     title: string
     artist: string
     album: string
     progressPercent: number
+    elapsedTime / remainingTime
+    queueRemainingMessage
     toNowPlayingViewModel(session)
   }
   class Contracts {
-    PrepareSessionRequest / Response
-    MoodSearchRequest / Result
-    SessionSnapshot
-    SessionCommandRequest / Response
-    Track / PlaybackDevice
+    session / preparation / track types
+    MA connection / player types
   }
+  class CatalogueFixtures {
+    mockCatalogue: Track[40]
+  }
+  class PrimaryNavigation {
+    Mood / Now / Settings pivot
+  }
+  class BrandHeader
+  class PlaybackIcon
   App --> MoodView
   App --> NowPlayingView
   App --> SettingsView
-  App --> LynxApiClient
-  LynxApiClient ..> Contracts
-  LynxApiClient --> LynxApi : HTTP JSON
-  LynxApi --> MockSessionService
+  App --> LynxApiModule
+  App --> PrimaryNavigation
+  App --> BrandHeader
+  NowPlayingView --> PlaybackIcon
+  LynxApiModule ..> Contracts
+  SettingsView ..> Contracts
+  FastifyRoutes --> MockSessionService
+  FastifyRoutes --> MAProviderModule
+  FastifyRoutes ..> Contracts
   MockSessionService --> MockMoodSearchService
-  MockSessionService --> MusicAssistantProvider : selected source
-  MockMoodSearchService --> MockCatalogue
+  MockMoodSearchService ..|> MoodSearchService
+  MockSessionService --> MAProviderModule : selected source
+  MockMoodSearchService --> CatalogueFixtures
   MockMoodSearchService ..> Contracts
   MockSessionService ..> Contracts
   NowPlayingView --> NowPlayingViewModel
@@ -99,40 +139,47 @@ classDiagram
 | `MoodSearchRequest` | Internal curation input: `moodPrompt`, `requiredTrackCount: 10`, `candidateCount: 20`. |
 | `MoodSearchResult` | Internal JSON result with 20 candidate `tracks` and `matchedThemes`; not returned to the browser. |
 | `PrepareSessionRequest` | Public request: `moodPrompt`, `providerId`, optional `selectedDeviceId`. |
-| `SessionSnapshot` | Public state: current track/number, total, status, position, device, timestamps; excludes queue. |
+| `SessionSnapshot` | Public state: current track/number, total, status, position, device, timestamps, and aggregate `queueRemainingMs`; excludes upcoming tracks and queue contents. |
 | `PrepareSessionResponse` | `{ session: SessionSnapshot }`. |
 | `SessionCommandRequest / Response` | Session ID and `play \| pause \| stop \| reset`; response contains a nullable public snapshot. |
 | `PlaybackDevice` | Provider-neutral device identity, name, optional model. |
+| `MusicAssistantConnectRequest` | MA server address, port, and access token sent from browser to API on connect/reconnect. |
+| `MusicAssistantConnectionStatus` | Disconnected flag or connected server metadata and available/unavailable players. |
+| `MusicAssistantPlayer` | MA player ID, display name, availability, and optional playback state. |
+| `SessionPreparationProgress` | UI phase, resolved-track count, and required count; MoodView advances through four quirky client-side progress labels while preparation is pending. |
 
 ## Frontend — `apps/web/src`
 
 | Area | Responsibility / key functions |
 | --- | --- |
-| `App.tsx` | Owns active tab, selected source/player, public session snapshot, API errors, preparation/start/command handlers, and one-second polling while playing. |
-| `services/lynxApi.ts` | Typed JSON calls to prepare, retrieve, and command session endpoints. |
-| `views/MoodView.tsx` | Mood prompt, Ctrl+Enter submit, quirky preparation messages, ready/resume CTA, and API error feedback. |
-| `views/NowPlayingView.tsx` | Current artwork and metadata, play/pause, stop, progress, and reset. |
-| `views/SettingsView.tsx` | Selects playback source; configures MA connection and reports the selected MA player to `App`. |
-| `models/sessionViewModel.ts` | `toNowPlayingViewModel(session)` maps snapshot metadata and derives progress percentage. |
+| `App.tsx` | Owns active tab, provider/player, API-backed session and MA status; stores provider/player/session ID in localStorage; restores a saved session every five seconds until found/404; handles prepare/playback commands and polls a playing session once per second. |
+| `services/lynxApi.ts` | Typed HTTP JSON calls to prepare, retrieve, and command session endpoints; parses API error messages. |
+| `views/MoodView.tsx` | Focus-aware prompt watermark and auto-sizing input; heading click/keyboard focuses prompt; Enter/Ctrl+Enter submits; MA-only device picker; four cycling preparation messages; ready/resume action. |
+| `views/NowPlayingView.tsx` | Current art/metadata, play/pause/stop/reset controls, current-track elapsed/remaining progress, queue-time estimate, empty state, and error message. |
+| `views/SettingsView.tsx` | Provider selection and MA address/port/token configuration; saves token/config locally; masks token, clears it, connects/disconnects, restores connection on load unless auto-reconnect was disabled, and reports MA players/status upward. |
+| `models/sessionViewModel.ts` | `toNowPlayingViewModel(session)` clamps playback values, formats elapsed/remaining time, derives progress and approximate queue-time message. |
 | `components/PrimaryNavigation.tsx` | Metro-inspired Mood / Now / Settings pivot tabs. |
+| `components/BrandHeader.tsx` | SIDE A wordmark. |
+| `components/PlaybackIcon.tsx` | Metro-style play, pause, and stop icons. |
+| `styles/*.css` | Black monochrome UI, phone-first shell (fills available width up to 430px), safe-area spacing, and view-specific layouts. |
 
 ## Backend — `apps/api/src`
 
 | Module | Responsibility / key functions |
 | --- | --- |
-| `server.ts` | Fastify routes: health, session prepare/get/commands, and MA connection/status/disconnect. |
-| `mockMoodSearchService.ts` | Local mock mood analyzer implementing `MoodSearchService`; ranks the full fixture list by deterministic keyword, genre, decade, and stable tie-break rules. No model or network call. |
-| `mockCatalogue.ts` | 40 supplied Tamil track fixtures; album-based artwork is generated locally and durations are simulated for playback. |
-| `mockSessionService.ts` | Session orchestrator: resolves ten playable tracks, shuffles once, owns private LYNX queue, exposes snapshots, and advances tracks. Mock source advances by simulated durations; MA source reads current stream state and position. |
-| `musicAssistantProvider.ts` | Holds the MA connection in API memory; searches candidates via `music/search`, maps MA URI/metadata, starts one URI at a time, controls the current stream, and reads its state/position. |
+| `server.ts` | Creates Fastify and the in-memory service instances; health, MA connect/status/disconnect, session prepare/get/command routes; validates request fields and maps service failures to HTTP responses. |
+| `mockMoodSearchService.ts` | Declares `MoodSearchService` interface and local deterministic analyzer; ranks the fixture list by prompt terms and mood/theme rules, with a stable prompt/track-ID tie-break; no model or network call. |
+| `mockCatalogue.ts` | 40 supplied Tamil track fixtures with metadata, artwork, genre/language/year, and durations. |
+| `mockSessionService.ts` | Session orchestrator: analyzer shortlist, MA candidate resolution or mock selection, exact-ten enforcement, one shuffle, private in-memory queue, public snapshot creation, aggregate remaining-time calculation, simulated progression and MA state polling. |
+| `musicAssistantProvider.ts` | Module-level connection state held in API memory; validates endpoint, reads server info and players, searches/maps playable MA tracks, starts one URI at a time, sends player-queue commands, and reads current queue state/position. |
 
 ## Request and data flow
 
-1. The mood form sends `{ moodPrompt, providerId, selectedDeviceId }` to `POST /api/sessions/prepare`.
+1. The mood form sends `{ moodPrompt, providerId, selectedDeviceId }` to `POST /api/sessions/prepare`. While the request is pending, MoodView cycles through four display messages every 700ms; the API does not stream preparation progress events.
 2. `MockMoodSearchService` ranks the supplied 40-track collection and returns an internal `MoodSearchResult` shortlist.
 3. If MA is selected, `MockSessionService` resolves candidates in ranked batches with MA `music/search` (`media_types: ["track"]`), mapping result URI, track metadata, duration, and artwork. It continues down the shortlist until it has ten unique playable matches or fails without creating a partial session. With mock selected, it uses ten local fixtures.
 4. The session service shuffles the ten resolved tracks exactly once and stores the canonical sequence in a private in-memory map.
-5. The API returns `{ session }`, containing only the current track and progress. The browser never receives the shortlist or LYNX queue.
+5. The API returns `{ session }`, containing current track and progress plus aggregate `queueRemainingMs` (unplayed part of the current track and later tracks). The browser never receives the shortlist or LYNX queue. `App` stores only the session ID and retries the session GET every five seconds after load until it succeeds or returns 404; restoring can work only while the API retains its in-memory session.
 6. On start, MA sessions send only the current URI to `player_queues/play_media` using `option: "replace"` and the selected player queue ID. MA streams that item. Play/pause/stop target the current stream; reset stops and clears it. Mock sessions continue using simulated progression.
 7. While playing an MA session, the browser polls once per second and the backend reads the current stream's state and elapsed time. LYNX owns the track number and, when the current track finishes, sends the next URI from its private queue. MA never receives the ten-track sequence.
 
@@ -141,8 +188,9 @@ The service contract makes a future Gemini-backed search adapter replaceable wit
 ## Current limits and next architecture steps
 
 - The mock generator is deterministic rules, not an AI model; results come from local fixtures.
-- Session queues live only in API process memory. Browser refresh can retain the displayed snapshot only for the lifetime of the React app; there is no session recovery endpoint/discovery flow after reload, and API restart clears sessions.
-- Music Assistant streaming requires an active API-process connection and a selected available MA player; the user must reconnect in Settings after an API restart. Playback was not live-verified against the MA instance in this change.
+- Session queues live only in API process memory. Browser refresh restores the active session by its locally saved ID while that API process remains alive; an API restart clears the session and its queue.
+- The browser stores the MA server address, port, and access token in localStorage. The token is masked in Settings and can be cleared there. On app load the UI attempts to reconnect if the API reports MA disconnected. The active MA connection itself remains in API process memory.
+- Music Assistant streaming requires a reachable MA server and an available selected MA player. Track position is polled from MA; whole-queue remaining time is an estimate based on LYNX's private track durations and current position.
 - LYNX owns the canonical ten-track sequence. MA sees only the current stream; neither the MA queue nor the browser receives LYNX's upcoming tracks.
 - Runtime contracts are TypeScript types; request schemas/validation are currently hand-written in the routes.
 - SQLite session repository, WebSocket playback events, provider-neutral playback/device interfaces, MA and Spotify session adapters, Docker Compose, and PWA support are planned.
