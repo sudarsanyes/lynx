@@ -96,12 +96,14 @@ export class MockSessionService {
       totalTracks: 10,
       selectedDevice,
       positionMs: 0,
+      queueRemainingMs: queue.reduce((total, track) => total + track.durationMs, 0),
       createdAt: timestamp,
       updatedAt: timestamp,
     };
 
-    this.sessions.set(snapshot.id, { snapshot, queue, lastAdvancedAt: now, selectedDeviceId });
-    return { session: snapshot };
+    const stored = { snapshot, queue, lastAdvancedAt: now, selectedDeviceId };
+    this.sessions.set(snapshot.id, stored);
+    return { session: this.withQueueRemaining(stored) };
   }
 
   async get(sessionId: string): Promise<SessionSnapshot | null> {
@@ -109,10 +111,10 @@ export class MockSessionService {
     if (!stored) return null;
     if (stored.snapshot.providerId === "music-assistant" && stored.selectedDeviceId) {
       await this.refreshMusicAssistantState(stored);
-      return stored.snapshot;
+      return this.withQueueRemaining(stored);
     }
     this.advanceIfPlaying(stored, Date.now());
-    return stored.snapshot;
+    return this.withQueueRemaining(stored);
   }
 
   async command(request: SessionCommandRequest): Promise<SessionCommandResponse> {
@@ -162,7 +164,7 @@ export class MockSessionService {
         updatedAt: new Date(now).toISOString(),
       };
       stored.lastAdvancedAt = now;
-      return { command: request.command, session: stored.snapshot };
+      return { command: request.command, session: this.withQueueRemaining(stored) };
     }
 
     const status: SessionStatus = request.command === "pause" ? "paused" : "playing";
@@ -172,7 +174,26 @@ export class MockSessionService {
       updatedAt: new Date(now).toISOString(),
     };
     stored.lastAdvancedAt = now;
-    return { command: request.command, session: stored.snapshot };
+    return { command: request.command, session: this.withQueueRemaining(stored) };
+  }
+
+  private withQueueRemaining(stored: StoredMockSession): SessionSnapshot {
+    const currentIndex = Math.max(
+      0,
+      Math.min(stored.snapshot.currentTrackNumber - 1, stored.queue.length - 1),
+    );
+    const currentTrack = stored.queue[currentIndex];
+    const currentTrackRemainingMs = currentTrack
+      ? Math.max(0, currentTrack.durationMs - Math.max(0, stored.snapshot.positionMs))
+      : 0;
+    const laterTracksRemainingMs = stored.queue
+      .slice(currentIndex + 1)
+      .reduce((total, track) => total + track.durationMs, 0);
+
+    return {
+      ...stored.snapshot,
+      queueRemainingMs: currentTrackRemainingMs + laterTracksRemainingMs,
+    };
   }
 
   private async refreshMusicAssistantState(stored: StoredMockSession): Promise<void> {

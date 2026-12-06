@@ -13,6 +13,7 @@ export interface NowPlayingViewModel {
   remainingTime: string;
   positionMs: number;
   durationMs: number;
+  queueRemainingMessage: string;
   status: SessionSnapshot["status"];
 }
 
@@ -33,6 +34,10 @@ export function toNowPlayingViewModel(
   const durationMs = Math.max(0, session.currentTrack?.durationMs ?? 0);
   const positionMs = Math.min(durationMs, Math.max(0, session.positionMs));
   const remainingMs = Math.max(0, durationMs - positionMs);
+  const queueRemainingMinutes = Math.ceil(Math.max(0, session.queueRemainingMs) / 60_000);
+  const queueRemainingMessage = queueRemainingMinutes > 0
+    ? `about ${queueRemainingMinutes} more ${queueRemainingMinutes === 1 ? "minute" : "mins"} of awesomeness queued up for you`
+    : "you made it through the whole mix—take a bow";
 
   return {
     title: session.currentTrack?.title ?? "nothing playing",
@@ -47,6 +52,7 @@ export function toNowPlayingViewModel(
     remainingTime: formatTime(remainingMs),
     positionMs,
     durationMs,
+    queueRemainingMessage,
     status: session.status,
   };
 }

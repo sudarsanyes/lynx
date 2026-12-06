@@ -51,7 +51,7 @@ select:focus-visible {
 
 .app-shell {
   display: flex;
-  width: 100%;
+  width: min(100vw, 430px);
   max-width: 430px;
   min-width: 0;
   min-height: 100vh;

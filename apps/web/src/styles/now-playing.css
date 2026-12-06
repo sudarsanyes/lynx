@@ -201,6 +201,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.queue-time-remaining {
+  margin: 12px 0 0;
+  color: #858585;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+}
+
 .preview-note {
   margin: 12px 0 0;
   color: #555;

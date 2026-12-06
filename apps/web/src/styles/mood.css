@@ -55,6 +55,15 @@
   text-transform: lowercase;
 }
 
+.mood-title-prompt-trigger {
+  cursor: pointer;
+}
+
+.mood-title-prompt-trigger:focus-visible {
+  outline: 1px solid #555;
+  outline-offset: 6px;
+}
+
 .mood-form {
   margin-top: clamp(40px, 6vh, 52px);
 }

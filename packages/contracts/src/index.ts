@@ -98,6 +98,8 @@ export interface SessionSnapshot {
   totalTracks: SessionTrackCount;
   selectedDevice: PlaybackDevice | null;
   positionMs: number;
+  /** Aggregate duration still queued, including the unplayed part of the current track. */
+  queueRemainingMs: number;
   createdAt: string;
   updatedAt: string;
 }

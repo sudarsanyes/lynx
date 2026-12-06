@@ -187,6 +187,17 @@ export function MoodView({
     }
   }
 
+  function focusMoodPrompt() {
+    promptInputRef.current?.focus();
+  }
+
+  function handleMoodTitleKeyDown(event: KeyboardEvent<HTMLHeadingElement>) {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      focusMoodPrompt();
+    }
+  }
+
   function updateMood(value: string) {
     setMood(value);
     setPreparedSessionId(null);
@@ -256,7 +267,13 @@ export function MoodView({
         </div>
       )}
 
-      <h1 className="page-title" id="mood-title">
+      <h1
+        className="page-title mood-title-prompt-trigger"
+        id="mood-title"
+        tabIndex={0}
+        onClick={focusMoodPrompt}
+        onKeyDown={handleMoodTitleKeyDown}
+      >
         what are
         <br />
         you in the
