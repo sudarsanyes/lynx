@@ -14,17 +14,51 @@ type SettingsViewProps = {
   selectedDeviceId: string | null;
   onProviderChange: (providerId: Provider) => void;
   onDeviceChange: (deviceId: string | null) => void;
+  onConnectionStatusChange: (status: MusicAssistantConnectionStatus) => void;
 };
+
+const tokenStorageKey = "lynx.musicAssistantAccessToken";
+const addressStorageKey = "lynx.musicAssistantServerAddress";
+const portStorageKey = "lynx.musicAssistantPort";
+const reconnectStorageKey = "lynx.musicAssistantAutoReconnect";
+
+function readStoredValue(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+async function requestConnection(
+  config: MusicAssistantConnectRequest,
+): Promise<Extract<MusicAssistantConnectionStatus, { connected: true }>> {
+  const response = await fetch("/api/providers/music-assistant/connect", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(config),
+  });
+  const result = await response.json() as Record<string, unknown> & { error?: string };
+  if (!response.ok || result.connected !== true) {
+    throw new Error(result.error ?? "Could not connect to Music Assistant.");
+  }
+  return result as unknown as Extract<MusicAssistantConnectionStatus, { connected: true }>;
+}
 
 export function SettingsView({
   providerId,
   selectedDeviceId,
   onProviderChange,
   onDeviceChange,
+  onConnectionStatusChange,
 }: SettingsViewProps) {
-  const [serverAddress, setServerAddress] = useState("192.168.2.2");
-  const [port, setPort] = useState("8095");
-  const [accessToken, setAccessToken] = useState("");
+  const [serverAddress, setServerAddress] = useState(() =>
+    readStoredValue(addressStorageKey) ?? "192.168.2.2",
+  );
+  const [port, setPort] = useState(() => readStoredValue(portStorageKey) ?? "8095");
+  const [accessToken, setAccessToken] = useState(() =>
+    readStoredValue(tokenStorageKey) ?? "",
+  );
   const [connection, setConnection] = useState<MusicAssistantConnectionStatus>({ connected: false });
   const selectedPlayerId = selectedDeviceId ?? "";
   const selectedDeviceIdRef = useRef(selectedDeviceId);
@@ -32,29 +66,62 @@ export function SettingsView({
   const [connectionState, setConnectionState] = useState<"idle" | "connecting" | "error">("idle");
   const [connectionMessage, setConnectionMessage] = useState("");
 
+  function applyConnection(
+    connected: Extract<MusicAssistantConnectionStatus, { connected: true }>,
+    messagePrefix = "connected to",
+  ) {
+    setConnection(connected);
+    onConnectionStatusChange(connected);
+    setServerAddress(connected.serverAddress);
+    setPort(String(connected.port));
+    const preferredPlayer = connected.players.find(
+      (player) => player.id === selectedDeviceIdRef.current && player.available,
+    );
+    onDeviceChange(preferredPlayer?.id ?? null);
+    setConnectionState("idle");
+    setConnectionMessage(`${messagePrefix} ${connected.serverName} · ${connected.serverVersion}`);
+  }
+
   useEffect(() => {
     let active = true;
-    fetch("/api/providers/music-assistant/status")
-      .then(async (response) => {
-        if (!response.ok) return null;
-        return await response.json() as MusicAssistantConnectionStatus;
-      })
-      .then((result) => {
-        if (!active || !result) return;
-        setConnection(result);
-        if (result.connected) {
-          setServerAddress(result.serverAddress ?? "192.168.2.2");
-          setPort(String(result.port ?? 8095));
-          const preferredPlayer = result.players.find(
-            (player) => player.id === selectedDeviceIdRef.current && player.available,
-          );
-          onDeviceChange(preferredPlayer?.id ?? null);
-          setConnectionMessage(
-            `connected to ${result.serverName ?? "Music Assistant"} · ${result.serverVersion ?? ""}`,
-          );
+    async function restoreConnection() {
+      try {
+        const statusResponse = await fetch("/api/providers/music-assistant/status");
+        const status = statusResponse.ok
+          ? await statusResponse.json() as MusicAssistantConnectionStatus
+          : { connected: false as const };
+        if (!active) return;
+
+        if (status.connected) {
+          applyConnection(status);
+          return;
         }
-      })
-      .catch(() => undefined);
+
+        onConnectionStatusChange({ connected: false });
+        const savedToken = readStoredValue(tokenStorageKey);
+        if (!savedToken || readStoredValue(reconnectStorageKey) === "false") return;
+
+        setConnectionState("connecting");
+        setConnectionMessage("reconnecting to your listening room…");
+        const connected = await requestConnection({
+          serverAddress: readStoredValue(addressStorageKey) ?? serverAddress,
+          port: Number(readStoredValue(portStorageKey) ?? port),
+          accessToken: savedToken,
+        });
+        if (!active) return;
+        applyConnection(connected, "reconnected to");
+      } catch (error) {
+        if (!active) return;
+        setConnection({ connected: false });
+        onConnectionStatusChange({ connected: false });
+        setConnectionState("error");
+        setConnectionMessage(
+          error instanceof Error ? error.message : "Could not reconnect to Music Assistant.",
+        );
+      }
+    }
+
+    void restoreConnection();
 
     return () => {
       active = false;
@@ -67,31 +134,22 @@ export function SettingsView({
     setConnectionMessage("asking the server to say hello…");
 
     try {
-      const response = await fetch("/api/providers/music-assistant/connect", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          serverAddress,
-          port: Number(port),
-          accessToken,
-        } satisfies MusicAssistantConnectRequest),
-      });
-      const result = await response.json() as Record<string, unknown> & { error?: string };
-      if (!response.ok || result.connected !== true) {
-        throw new Error(result.error ?? "Could not connect to Music Assistant.");
+      const config: MusicAssistantConnectRequest = {
+        serverAddress,
+        port: Number(port),
+        accessToken,
+      };
+      const connected = await requestConnection(config);
+      try {
+        window.localStorage.setItem(tokenStorageKey, accessToken);
+        window.localStorage.setItem(addressStorageKey, serverAddress);
+        window.localStorage.setItem(portStorageKey, String(port));
+        window.localStorage.setItem(reconnectStorageKey, "true");
+      } catch {
+        // The current connection remains usable if browser storage is unavailable.
       }
-
-      const connected = result as unknown as Extract<MusicAssistantConnectionStatus, { connected: true }>;
-      setConnection(connected);
-      setAccessToken("");
-      const preferredPlayer = connected.players.find(
-        (player) => player.id === selectedDeviceId && player.available,
-      );
-      onDeviceChange(preferredPlayer?.id ?? null);
-      setConnectionState("idle");
-      setConnectionMessage(
-        `connected to ${connected.serverName} · ${connected.serverVersion}`,
-      );
+      setAccessToken(accessToken);
+      applyConnection(connected);
     } catch (error) {
       setConnectionState("error");
       setConnectionMessage(
@@ -100,9 +158,26 @@ export function SettingsView({
     }
   }
 
+  function clearSavedToken() {
+    try {
+      window.localStorage.removeItem(tokenStorageKey);
+      window.localStorage.removeItem(reconnectStorageKey);
+    } catch {
+      // The visible field still clears if browser storage is unavailable.
+    }
+    setAccessToken("");
+    setConnectionMessage("saved token cleared from this browser");
+  }
+
   async function disconnectProvider() {
     await fetch("/api/providers/music-assistant/connection", { method: "DELETE" });
+    try {
+      window.localStorage.setItem(reconnectStorageKey, "false");
+    } catch {
+      // The server disconnect still applies if browser storage is unavailable.
+    }
     setConnection({ connected: false });
+    onConnectionStatusChange({ connected: false });
     onDeviceChange(null);
     setConnectionState("idle");
     setConnectionMessage("disconnected · your queue is still safe in its own little corner");
@@ -159,15 +234,26 @@ export function SettingsView({
             <label className="field-label" htmlFor="ma-token">
               access token
             </label>
-            <input
-              id="ma-token"
-              type="password"
-              value={accessToken}
-              onChange={(event) => setAccessToken(event.target.value)}
-              placeholder={connection.connected ? "connected · enter only to reconnect" : "paste your long-lived access token"}
-              autoComplete="new-password"
-              required
-            />
+            <div className="token-control-row">
+              <input
+                id="ma-token"
+                type="password"
+                value={accessToken}
+                onChange={(event) => setAccessToken(event.target.value)}
+                placeholder="paste your long-lived access token"
+                autoComplete="new-password"
+                required
+              />
+              <button
+                className="token-clear"
+                type="button"
+                onClick={clearSavedToken}
+                disabled={!accessToken}
+                aria-label="Clear saved Music Assistant token"
+              >
+                clear
+              </button>
+            </div>
           </div>
 
           {connection.connected && (
@@ -213,7 +299,7 @@ export function SettingsView({
             </p>
           )}
           <p className="settings-note">
-            address and port are prefilled · token stays in memory and clears from this form after connection
+            address, port and token are stored in this browser · clear removes the saved token
           </p>
           {connection.connected && (
             <p className="settings-note">

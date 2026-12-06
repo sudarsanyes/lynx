@@ -16,6 +16,45 @@
   margin-top: clamp(62px, 9vh, 88px);
 }
 
+.mood-device-picker {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.mood-device-label {
+  color: #eee;
+  font-size: 13px;
+  font-weight: 400;
+  text-transform: lowercase;
+}
+
+.mood-device-picker select {
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 35px 0 12px;
+  appearance: none;
+  border: 0;
+  border-radius: 0;
+  background-color: #484848;
+  background-image:
+    linear-gradient(45deg, transparent 50%, #eee 50%),
+    linear-gradient(135deg, #eee 50%, transparent 50%);
+  background-position:
+    calc(100% - 19px) 20px,
+    calc(100% - 14px) 20px;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  color: var(--white);
+  font-size: 14px;
+}
+
+.mood-device-picker select:disabled {
+  color: #b7b7b7;
+  opacity: 0.8;
+}
+
 .prompt-composer {
   display: grid;
   min-height: 100px;

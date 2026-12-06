@@ -7,6 +7,7 @@ import type {
   SessionPreparationPhase,
   SessionPreparationProgress,
   SessionStatus,
+  MusicAssistantConnectionStatus,
   PlaybackDevice,
   SessionSnapshot,
   Track,
@@ -58,6 +59,8 @@ type MoodViewProps = {
   configurationVersion: number;
   providerId: Extract<ProviderId, "music-assistant" | "mock">;
   selectedDeviceId: string | null;
+  musicAssistantConnection: MusicAssistantConnectionStatus;
+  onDeviceChange: (deviceId: string | null) => void;
   currentTrack: Track | null;
   selectedDevice: PlaybackDevice | null;
   sessionStatus: SessionStatus | null;
@@ -72,6 +75,8 @@ export function MoodView({
   configurationVersion,
   providerId,
   selectedDeviceId,
+  musicAssistantConnection,
+  onDeviceChange,
   currentTrack,
   selectedDevice,
   sessionStatus,
@@ -170,11 +175,11 @@ export function MoodView({
   }
 
   function activateReadyAction() {
-    if (canResumeQueue) {
-      onResumeQueue();
-    } else if (sessionStatus === "ready" && preparedSessionId) {
+    if (sessionStatus === "ready" && preparedSessionId) {
       setStarting(true);
       void onStartSession(preparedSessionId).finally(() => setStarting(false));
+    } else if (canResumeQueue || hasRestoredReadySession) {
+      onResumeQueue();
     } else {
       void beginPreparation();
     }
@@ -182,15 +187,25 @@ export function MoodView({
 
   const canResumeQueue =
     sessionStatus === "playing" || sessionStatus === "paused" || sessionStatus === "stopped";
-  const readyActionLabel = canResumeQueue
-    ? sessionStatus === "playing" ? "back to the groove" : "resume the groove"
+  const hasRestoredReadySession = sessionStatus === "ready" && !preparedSessionId;
+  const hasResumableSession = canResumeQueue || hasRestoredReadySession;
+  const readyActionLabel = hasRestoredReadySession
+    ? "open the ready mix"
+    : canResumeQueue
+    ? sessionStatus === "playing"
+      ? "back to the groove"
+      : "resume the groove"
     : sessionStatus === "completed" ? "make another mood mix" : "start my mood mix";
-  const readyMessage = canResumeQueue
+  const readyMessage = hasRestoredReadySession
+    ? "your ten-track mix is ready."
+    : canResumeQueue
     ? sessionStatus === "playing"
       ? "your ten-track mix is already playing."
       : "your queue is waiting right where you left it."
     : "ten tracks, lined up and ready.";
   const progress: SessionPreparationProgress = preparationSteps[progressIndex];
+  const hasAvailableMusicAssistantPlayer = musicAssistantConnection.connected
+    && musicAssistantConnection.players.some((player) => player.available);
 
   return (
     <section className="view-panel mood-view" aria-labelledby="mood-title">
@@ -203,6 +218,33 @@ export function MoodView({
       </h1>
 
       <form className="mood-form" onSubmit={submitMood}>
+        {providerId === "music-assistant" && (
+          <div className="mood-device-picker">
+            <label className="mood-device-label" htmlFor="mood-playback-device">
+              playback device
+            </label>
+            <select
+              id="mood-playback-device"
+              value={selectedDeviceId ?? ""}
+              onChange={(event) => onDeviceChange(event.target.value || null)}
+              disabled={!hasAvailableMusicAssistantPlayer}
+            >
+              {!musicAssistantConnection.connected ? (
+                <option value="">connect music assistant in settings</option>
+              ) : !hasAvailableMusicAssistantPlayer ? (
+                <option value="">no available playback devices</option>
+              ) : (
+                <option value="">choose a playback device</option>
+              )}
+              {musicAssistantConnection.connected && musicAssistantConnection.players.map((player) => (
+                <option key={player.id} value={player.id} disabled={!player.available}>
+                  {player.name}{player.available ? "" : " · unavailable"}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         <label className="visually-hidden" htmlFor="mood-prompt">
           Describe your mood
         </label>
@@ -309,6 +351,22 @@ export function MoodView({
               disabled={starting}
             >
               {starting ? "starting the mix…" : readyActionLabel} <span aria-hidden="true">→</span>
+            </button>
+          </>
+        )}
+
+        {hasResumableSession && preparationState !== "ready" && (
+          <>
+            <div className="preparation-status queue-ready" role="status">
+              <span className="queue-ready-mark" aria-hidden="true">✓</span>
+              <span>{readyMessage}</span>
+            </div>
+            <button
+              className="ready-action"
+              type="button"
+              onClick={onResumeQueue}
+            >
+              {readyActionLabel} <span aria-hidden="true">→</span>
             </button>
           </>
         )}

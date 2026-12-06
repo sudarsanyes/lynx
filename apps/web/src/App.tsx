@@ -7,6 +7,7 @@ import { NowPlayingView } from "./views/NowPlayingView";
 import { SettingsView } from "./views/SettingsView";
 import type {
   PrepareSessionRequest,
+  MusicAssistantConnectionStatus,
   ProviderId,
   SessionCommandRequest,
   SessionSnapshot,
@@ -34,12 +35,31 @@ function readSavedDeviceId(): string | null {
   }
 }
 
+function readSavedSessionId(): string | null {
+  try {
+    return window.localStorage.getItem("lynx.sessionId");
+  } catch {
+    return null;
+  }
+}
+
+function saveSessionId(sessionId: string | null) {
+  try {
+    if (sessionId) window.localStorage.setItem("lynx.sessionId", sessionId);
+    else window.localStorage.removeItem("lynx.sessionId");
+  } catch {
+    // The active session remains usable until this page is closed.
+  }
+}
+
 export function App() {
   const [activeView, setActiveView] = useState<ViewId>("mood");
   const [providerId, setProviderId] = useState<PlaybackProvider>(readSavedProvider);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(readSavedDeviceId);
   const [configurationVersion, setConfigurationVersion] = useState(0);
   const [session, setSession] = useState<SessionSnapshot | null>(null);
+  const [musicAssistantConnection, setMusicAssistantConnection] =
+    useState<MusicAssistantConnectionStatus>({ connected: false });
   const [moodResetVersion, setMoodResetVersion] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -62,6 +82,42 @@ export function App() {
       // Settings still work for this browser session when storage is unavailable.
     }
   }, [selectedDeviceId]);
+
+  useEffect(() => {
+    let active = true;
+    async function restoreSavedSession() {
+      const savedSessionId = readSavedSessionId();
+      if (!savedSessionId || session?.id) {
+        window.clearInterval(retryTimer);
+        return;
+      }
+
+      try {
+        const snapshot = await getSession(savedSessionId);
+        if (!active) return;
+        setSession(snapshot);
+        setActionError(null);
+        saveSessionId(snapshot.id);
+      } catch (error) {
+        if (!active) return;
+        const message = error instanceof Error ? error.message : "Could not restore the session.";
+        if (message.includes("HTTP 404")) {
+          saveSessionId(null);
+          window.clearInterval(retryTimer);
+        } else {
+          setActionError(message);
+        }
+      }
+    }
+
+    const retryTimer = window.setInterval(() => void restoreSavedSession(), 5_000);
+    void restoreSavedSession();
+
+    return () => {
+      active = false;
+      window.clearInterval(retryTimer);
+    };
+  }, [musicAssistantConnection.connected, session?.id]);
 
   function changeProvider(nextProviderId: Extract<ProviderId, "music-assistant" | "mock">) {
     if (nextProviderId === providerId) return;
@@ -101,6 +157,7 @@ export function App() {
     setActionError(null);
     const preparedSession = await prepareSession(request);
     setSession(preparedSession);
+    saveSessionId(preparedSession.id);
     return preparedSession;
   }
 
@@ -110,6 +167,7 @@ export function App() {
       const response = await sendSessionCommand({ sessionId, command: "play" });
       if (!response.session) throw new Error("This prepared mix is no longer available.");
       setSession(response.session);
+      saveSessionId(response.session.id);
       setActiveView("now-playing");
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Could not start the mix.");
@@ -123,6 +181,7 @@ export function App() {
     try {
       const response = await sendSessionCommand(request);
       setSession(response.session);
+      saveSessionId(response.session?.id ?? null);
       if (request.command === "reset") {
         setMoodResetVersion((version) => version + 1);
         setActiveView("mood");
@@ -146,6 +205,8 @@ export function App() {
             configurationVersion={configurationVersion}
             providerId={providerId}
             selectedDeviceId={selectedDeviceId}
+            musicAssistantConnection={musicAssistantConnection}
+            onDeviceChange={changeDevice}
             currentTrack={session?.currentTrack ?? null}
             selectedDevice={session?.selectedDevice ?? null}
             sessionStatus={session?.status ?? null}
@@ -169,6 +230,7 @@ export function App() {
             selectedDeviceId={selectedDeviceId}
             onProviderChange={changeProvider}
             onDeviceChange={changeDevice}
+            onConnectionStatusChange={setMusicAssistantConnection}
           />
         </div>
       </main>
