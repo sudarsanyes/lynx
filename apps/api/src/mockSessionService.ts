@@ -202,14 +202,43 @@ export class MockSessionService {
     if (!remote) return;
 
     const now = Date.now();
+    const remoteTrackIndex = remote.currentTrackUri
+      ? stored.queue.findIndex((track) => track.providerTrackId === remote.currentTrackUri)
+      : -1;
+
+    // MA can advance its own queue item while remaining in the playing state.
+    // Sync LYNX's public track metadata when MA reports an item from our lineup.
+    if (remoteTrackIndex >= 0 && remoteTrackIndex !== stored.snapshot.currentTrackNumber - 1) {
+      const currentTrack = stored.queue[remoteTrackIndex];
+      stored.snapshot = {
+        ...stored.snapshot,
+        status: "playing",
+        currentTrack,
+        currentTrackNumber: remoteTrackIndex + 1,
+        positionMs: remote.elapsedTimeMs,
+        updatedAt: new Date(now).toISOString(),
+      };
+      stored.lastAdvancedAt = now;
+      return;
+    }
+
     const currentTrackNumber = stored.snapshot.currentTrackNumber;
     const currentTrack = stored.queue[currentTrackNumber - 1];
+    const elapsedEstimate = stored.snapshot.positionMs + Math.max(0, now - stored.lastAdvancedAt);
+    const elapsedMs = remote.state === "paused"
+      ? remote.elapsedTimeMs
+      : Math.max(remote.elapsedTimeMs, elapsedEstimate);
 
     if (remote.state === "playing" || remote.state === "paused") {
+      if (remote.state === "playing" && elapsedMs >= currentTrack.durationMs - 1_500) {
+        await this.advanceMusicAssistantTrack(stored, now);
+        return;
+      }
+
       stored.snapshot = {
         ...stored.snapshot,
         status: remote.state,
-        positionMs: remote.elapsedTimeMs,
+        positionMs: elapsedMs,
         updatedAt: new Date(now).toISOString(),
       };
       stored.lastAdvancedAt = now;
@@ -218,32 +247,9 @@ export class MockSessionService {
 
     if (remote.state !== "idle") return;
 
-    const elapsedEstimate = stored.snapshot.positionMs + Math.max(0, now - stored.lastAdvancedAt);
-    const elapsedMs = Math.max(remote.elapsedTimeMs, elapsedEstimate);
     const trackFinished = elapsedMs >= currentTrack.durationMs - 1_500;
-    if (trackFinished && currentTrackNumber === stored.queue.length) {
-      stored.snapshot = {
-        ...stored.snapshot,
-        status: "completed",
-        positionMs: currentTrack.durationMs,
-        updatedAt: new Date(now).toISOString(),
-      };
-      return;
-    }
-
     if (trackFinished) {
-      const nextTrackNumber = currentTrackNumber + 1;
-      const nextTrack = stored.queue[nextTrackNumber - 1];
-      await playMusicAssistantTrack(stored.selectedDeviceId, nextTrack);
-      stored.snapshot = {
-        ...stored.snapshot,
-        status: "playing",
-        currentTrack: nextTrack,
-        currentTrackNumber: nextTrackNumber,
-        positionMs: 0,
-        updatedAt: new Date(now).toISOString(),
-      };
-      stored.lastAdvancedAt = now;
+      await this.advanceMusicAssistantTrack(stored, now);
       return;
     }
 
@@ -256,6 +262,35 @@ export class MockSessionService {
         updatedAt: new Date(now).toISOString(),
       };
     }
+  }
+
+  private async advanceMusicAssistantTrack(stored: StoredMockSession, now: number): Promise<void> {
+    const currentTrackNumber = stored.snapshot.currentTrackNumber;
+    if (currentTrackNumber >= stored.queue.length) {
+      const finalTrack = stored.queue[stored.queue.length - 1];
+      stored.snapshot = {
+        ...stored.snapshot,
+        status: "completed",
+        currentTrack: finalTrack,
+        currentTrackNumber: stored.queue.length,
+        positionMs: finalTrack.durationMs,
+        updatedAt: new Date(now).toISOString(),
+      };
+      return;
+    }
+
+    const nextTrackNumber = currentTrackNumber + 1;
+    const nextTrack = stored.queue[nextTrackNumber - 1];
+    await playMusicAssistantTrack(stored.selectedDeviceId!, nextTrack);
+    stored.snapshot = {
+      ...stored.snapshot,
+      status: "playing",
+      currentTrack: nextTrack,
+      currentTrackNumber: nextTrackNumber,
+      positionMs: 0,
+      updatedAt: new Date(now).toISOString(),
+    };
+    stored.lastAdvancedAt = now;
   }
 
   private advanceIfPlaying(stored: StoredMockSession, now: number): void {

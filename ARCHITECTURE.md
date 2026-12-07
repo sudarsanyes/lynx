@@ -2,6 +2,12 @@
 
 > **Current status:** The phone-first React app sends mood prompts and provider/device selection to Fastify. A deterministic local analyzer returns 20 suggestions. For Music Assistant, LYNX resolves ten playable tracks, shuffles once, and keeps the sequence in its private backend queue. MA receives only the current track URI; LYNX advances to the next item when that stream finishes. The mock provider simulates playback. The browser stores connection settings and the active session ID locally; a refresh restores the session while the API process is still running. SQLite and WebSocket events remain future work.
 
+## Playback boundary — finalized product decision
+
+SIDE A / LYNX is a **music selector and playback controller only**. It will never receive, decode, proxy, relay, or store audio streams. It uses a provider API to resolve/select tracks and a player, then issues playback commands; the selected provider streams audio directly to that player. The app displays track metadata and playback state only.
+
+**Implemented:** the Fastify backend connects to Music Assistant, searches its catalogue, selects the requested MA player, and sends MA API commands for playback. Music Assistant delivers audio to the selected player. The mock provider simulates playback and handles no audio. **Not implemented:** Spotify integration. The browser does not call MA directly; it calls the LYNX API, which makes the provider calls.
+
 ## System map
 
 ```mermaid
@@ -85,7 +91,7 @@ classDiagram
     resolveMusicAssistantCandidate(track)
     playMusicAssistantTrack(playerId, track)
     commandMusicAssistantQueue(playerId, command)
-    getMusicAssistantQueueState(playerId)
+    getMusicAssistantQueueState(playerId): state / elapsed / current URI
   }
   class NowPlayingViewModel {
     title: string
@@ -170,8 +176,8 @@ classDiagram
 | `server.ts` | Creates Fastify and the in-memory service instances; health, MA connect/status/disconnect, session prepare/get/command routes; validates request fields and maps service failures to HTTP responses. |
 | `mockMoodSearchService.ts` | Declares `MoodSearchService` interface and local deterministic analyzer; ranks the fixture list by prompt terms and mood/theme rules, with a stable prompt/track-ID tie-break; no model or network call. |
 | `mockCatalogue.ts` | 40 supplied Tamil track fixtures with metadata, artwork, genre/language/year, and durations. |
-| `mockSessionService.ts` | Session orchestrator: analyzer shortlist, MA candidate resolution or mock selection, exact-ten enforcement, one shuffle, private in-memory queue, public snapshot creation, aggregate remaining-time calculation, simulated progression and MA state polling. |
-| `musicAssistantProvider.ts` | Module-level connection state held in API memory; validates endpoint, reads server info and players, searches/maps playable MA tracks, starts one URI at a time, sends player-queue commands, and reads current queue state/position. |
+| `mockSessionService.ts` | Session orchestrator: analyzer shortlist, MA candidate resolution or mock selection, exact-ten enforcement, one shuffle, private in-memory queue, public snapshot creation, aggregate remaining-time calculation, simulated progression and MA state polling. Syncs the current snapshot when MA reports a queue item from LYNX's lineup. |
+| `musicAssistantProvider.ts` | Module-level connection state held in API memory; validates endpoint, reads server info and players, searches/maps playable MA tracks, starts one URI at a time, sends player-queue commands, and reads current queue state, position, and current media URI. |
 
 ## Request and data flow
 
@@ -180,8 +186,8 @@ classDiagram
 3. If MA is selected, `MockSessionService` resolves candidates in ranked batches with MA `music/search` (`media_types: ["track"]`), mapping result URI, track metadata, duration, and artwork. It continues down the shortlist until it has ten unique playable matches or fails without creating a partial session. With mock selected, it uses ten local fixtures.
 4. The session service shuffles the ten resolved tracks exactly once and stores the canonical sequence in a private in-memory map.
 5. The API returns `{ session }`, containing current track and progress plus aggregate `queueRemainingMs` (unplayed part of the current track and later tracks). The browser never receives the shortlist or LYNX queue. `App` stores only the session ID and retries the session GET every five seconds after load until it succeeds or returns 404; restoring can work only while the API retains its in-memory session.
-6. On start, MA sessions send only the current URI to `player_queues/play_media` using `option: "replace"` and the selected player queue ID. MA streams that item. Play/pause/stop target the current stream; reset stops and clears it. Mock sessions continue using simulated progression.
-7. While playing an MA session, the browser polls once per second and the backend reads the current stream's state and elapsed time. LYNX owns the track number and, when the current track finishes, sends the next URI from its private queue. MA never receives the ten-track sequence.
+6. On start, the LYNX API sends only the current URI to `player_queues/play_media` using `option: "replace"` and the selected player queue ID. MA streams that item directly to the selected MA player; audio does not pass through LYNX. Play/pause/stop target the current stream; reset stops and clears it. Mock sessions continue using simulated progression.
+7. While playing an MA session, the browser polls once per second and the backend reads the current stream's state, elapsed time, and current media URI. If MA reports a different URI from LYNX's private lineup, LYNX updates the public track number and metadata; if MA reports idle at track completion, LYNX starts the next URI. MA never receives the ten-track sequence.
 
 The service contract makes a future Gemini-backed search adapter replaceable without changing the session contract or UI. A real implementation should keep prompt interpretation/candidate selection behind `MoodSearchService`, and still pass all results through catalogue resolution, playability checks, and exact-ten validation.
 
@@ -189,6 +195,7 @@ The service contract makes a future Gemini-backed search adapter replaceable wit
 
 - The mock generator is deterministic rules, not an AI model; results come from local fixtures.
 - Session queues live only in API process memory. Browser refresh restores the active session by its locally saved ID while that API process remains alive; an API restart clears the session and its queue.
+- MA playback is not tied to the browser's audio lifecycle: closing the tab stops its polling, but the current MA stream can continue. Because track advancement currently happens during session polling, the next item may not start until a client polls again. A different browser/device cannot discover the saved session ID. The desired behavior when the controlling app closes (continue playback versus stop after a client lease expires) is still undecided.
 - The browser stores the MA server address, port, and access token in localStorage. The token is masked in Settings and can be cleared there. On app load the UI attempts to reconnect if the API reports MA disconnected. The active MA connection itself remains in API process memory.
 - Music Assistant streaming requires a reachable MA server and an available selected MA player. Track position is polled from MA; whole-queue remaining time is an estimate based on LYNX's private track durations and current position.
 - LYNX owns the canonical ten-track sequence. MA sees only the current stream; neither the MA queue nor the browser receives LYNX's upcoming tracks.

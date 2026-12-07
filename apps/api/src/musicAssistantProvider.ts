@@ -322,6 +322,7 @@ export async function commandMusicAssistantQueue(
 export interface MusicAssistantQueueState {
   state: string;
   elapsedTimeMs: number;
+  currentTrackUri: string | null;
 }
 
 /** Read the state and position of the one current MA stream; LYNX owns track order. */
@@ -343,8 +344,15 @@ export async function getMusicAssistantQueueState(
   if (!queue) return null;
 
   const elapsedTime = typeof queue.elapsed_time === "number" ? queue.elapsed_time : 0;
+  const currentItem = record(queue.current_item);
+  const mediaItem = record(currentItem?.media_item);
   return {
     state: typeof queue.state === "string" ? queue.state.toLowerCase() : "idle",
     elapsedTimeMs: Math.max(0, elapsedTime * 1_000),
+    currentTrackUri: typeof mediaItem?.uri === "string"
+      ? mediaItem.uri
+      : typeof currentItem?.uri === "string"
+        ? currentItem.uri
+        : null,
   };
 }

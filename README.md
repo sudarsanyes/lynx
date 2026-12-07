@@ -2,6 +2,10 @@
 
 **SIDE A** is a focused music-listening experience powered by **LYNX**, its provider-neutral curation and playback engine. Describe a mood, receive a complete set of ten distinct playable tracks, and listen through a deliberately linear session.
 
+## Playback architecture decision
+
+SIDE A / LYNX is a **music selector and playback controller**, not an audio player or proxy. It will never receive, decode, relay, or store audio streams. LYNX selects tracks and a playback device through the chosen provider's API, then sends playback controls. The provider streams audio directly to its selected player. Music Assistant control is implemented; Spotify control is future work. The mock provider simulates playback and produces no audio.
+
 > **Project status:** The React/Vite three-tab frontend calls a Fastify API for mood-session preparation and playback controls. A deterministic local mock mood analyzer returns 20 suggestions from the supplied 40-track collection. LYNX resolves ten distinct playable tracks through the selected source and keeps their order in its own private session queue. With Music Assistant selected, LYNX sends only the current track to MA; when it finishes, LYNX sends the next. MA never receives the ten-track queue. A simulated mock playback source remains available. The browser stores the active session ID and can restore it after refresh while the API is running; the queue itself remains in API memory and is lost if the API restarts.
 
 ## What v0.1 is
@@ -41,12 +45,12 @@ The system is divided into product, application, and provider layers:
 - **SIDE A frontend:** A React and TypeScript single-page application built with Vite. It uses a 360 CSS-pixel Android phone width as its narrow-screen baseline and expands up to 430px when there is room. Mood includes a focus-aware prompt watermark and an MA-only playback-device picker. Now Playing shows current-track progress and an approximate remaining-time summary for the whole queue.
 - **Shared contracts:** TypeScript models for providers, tracks, playback devices, preparation progress, session snapshots, and playback commands. The client snapshot exposes the current track, progress, and aggregate remaining queue duration; the backend retains the hidden queue.
 - **LYNX backend:** A Node.js and TypeScript service built with Fastify. It coordinates mock mood analysis, provider resolution, exact-ten enforcement, one-time shuffle, private queue ownership, and source-specific playback.
-- **Provider boundary:** The mood analyzer is separate from the playback provider. Music Assistant resolves and streams one current track per request; LYNX owns the multi-track session sequence. The mock source simulates resolution/playback. Future providers can implement the same per-track resolution and playback boundary.
+- **Provider boundary:** The mood analyzer is separate from the playback provider. LYNX uses provider APIs to resolve tracks, select a player, and control playback. Music Assistant streams audio directly to its selected player; LYNX owns the multi-track session sequence and never handles audio bytes. The mock source simulates resolution/playback. Future providers can implement the same selection/control boundary.
 - **Persistence:** The browser stores the active session ID, MA token, server address/port, provider, and selected device in localStorage. The API owns the actual queue in memory. SQLite session storage, including survival across API restarts, remains planned.
 - **Live updates (planned):** WebSocket events can carry playback state, track changes, progress, and completion from the backend to connected clients.
 - **Local development and delivery:** Docker Compose is the planned local orchestration path. A Progressive Web App (PWA) experience is a future direction for installability and a polished app-like shell.
 
-The frontend never owns or receives the full queue. Playback decisions and queue progression stay on the backend, keeping the session consistent across refreshes and clients.
+The frontend never owns or receives the full queue. Playback decisions and queue progression stay on the backend. The browser stores a session ID and can restore it after refresh while the API process is running. Cross-browser/device session discovery and durable shared sessions are not implemented.
 
 ## Technology direction
 
@@ -69,7 +73,7 @@ Requires Node.js 22.12 or newer and npm. From the repository root:
 2. Run npm run dev.
 3. Open http://localhost:5173.
 
-The frontend runs on port 5173, and the API runs on port 3001. The frontend dev server proxies API requests to the backend. `GET /api/health` reports API status. `POST /api/sessions/prepare` accepts `{ moodPrompt, providerId, selectedDeviceId }`. The local analyzer returns 20 suggestions; when `providerId` is `music-assistant`, the API resolves candidates through MA and returns ready only after ten unique playable tracks are found. Starting the session sends only the first URI to the selected MA player. The API polls MA state and sends each subsequent URI when the current track finishes. MA never receives LYNX's ten-track queue. Pause, play, stop, and reset are sent to the active player queue. The mock provider remains simulated. The public session snapshot includes `queueRemainingMs`, an aggregate duration for the unplayed part of the current track plus later tracks. Browser refresh restoration works while the API process retains its in-memory session; API restarts still discard it. Browser updates use one-second HTTP polling. The MA token is stored in browser localStorage for reconnects and is not returned by the API.
+The frontend runs on port 5173, and the API runs on port 3001. The frontend dev server proxies API requests to the backend. `GET /api/health` reports API status. `POST /api/sessions/prepare` accepts `{ moodPrompt, providerId, selectedDeviceId }`. The local analyzer returns 20 suggestions; when `providerId` is `music-assistant`, the API resolves candidates through MA and returns ready only after ten unique playable tracks are found. Starting the session sends only the first URI to the selected MA player. The API polls MA state and current media URI, updates the public snapshot when MA moves to another item from LYNX's lineup, and starts the next URI when MA reports the current track finished. MA never receives LYNX's ten-track queue. Pause, play, stop, and reset are sent to the active player queue. The mock provider remains simulated. The public session snapshot includes `queueRemainingMs`, an aggregate duration for the unplayed part of the current track plus later tracks. Browser refresh restoration works while the API process retains its in-memory session; API restarts still discard it. Browser updates use one-second HTTP polling. The MA token is stored in browser localStorage for reconnects and is not returned by the API.
 
 Useful commands:
 
@@ -82,7 +86,7 @@ Useful commands:
 - **A complete session:** A session starts only when ten distinct, playable tracks are ready.
 - **One intentional sequence:** Shuffle once, then let the backend progress through the session without listener queue management.
 - **Provider neutrality:** Keep the product and session logic independent of provider-specific APIs.
-- **Honest playback:** Music Assistant streams MA-backed sessions to its selected player; the mock source simulates playback and does not stream audio.
+- **Control-plane only:** SIDE A / LYNX sends provider commands and displays metadata/status; it never receives or handles audio. Music Assistant streams to its selected player; the mock source simulates playback.
 - **Local-first foundations:** Keep session state in the app’s own persistence layer and avoid requiring third-party accounts for the demo.
 - **Metro-inspired experience:** Use panorama-style navigation, a black, white, and grey palette, large expressive lowercase headings, generous whitespace, and album artwork as the focus of Now Playing. Avoid content grids and dashboard clutter.
 - **Clear failure behavior:** Explain when a complete set cannot be prepared; never quietly lower the track count.
