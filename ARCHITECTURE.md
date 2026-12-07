@@ -1,12 +1,20 @@
 # SIDE A / LYNX — Architecture Design
 
-> **Current status:** The phone-first React app sends mood prompts and provider/device selection to Fastify. A deterministic local analyzer returns 20 suggestions. For Music Assistant, LYNX resolves ten playable tracks, shuffles once, and keeps the sequence in its private backend queue. MA receives only the current track URI; LYNX advances to the next item when that stream finishes. The mock provider simulates playback. The browser stores connection settings and the active session ID locally; a refresh restores the session while the API process is still running. SQLite and WebSocket events remain future work.
+> **Current status:** The phone-first React app sends mood prompts and provider/device selection to Fastify. A deterministic local analyzer returns 20 suggestions. For Music Assistant, LYNX resolves ten playable tracks, shuffles once, and keeps the sequence in its private backend queue. MA receives only the current track URI; LYNX advances to the next item when that stream finishes. The mock provider simulates playback. The browser stores connection settings and the active session ID locally; a refresh restores the session while the API process is still running. Google SSO, Supabase Auth/Postgres, and WebSocket events remain future work.
 
 ## Playback boundary — finalized product decision
 
 SIDE A / LYNX is a **music selector and playback controller only**. It will never receive, decode, proxy, relay, or store audio streams. It uses a provider API to resolve/select tracks and a player, then issues playback commands; the selected provider streams audio directly to that player. The app displays track metadata and playback state only.
 
 **Implemented:** the Fastify backend connects to Music Assistant, searches its catalogue, selects the requested MA player, and sends MA API commands for playback. Music Assistant delivers audio to the selected player. The mock provider simulates playback and handles no audio. **Not implemented:** Spotify integration. The browser does not call MA directly; it calls the LYNX API, which makes the provider calls.
+
+## Identity and session sharing — agreed target
+
+- **No signup:** browser-scoped access. The browser keeps the session ID in localStorage; the LYNX API keeps the queue/snapshot in process memory. Other browsers/devices have no session discovery or control path.
+- **Google SSO:** Supabase Auth authenticates the listener; Supabase Postgres stores durable sessions linked to the Supabase user ID. An always-running LYNX playback coordinator owns progression independently of open browser tabs. Any SIDE A instance authenticated as the same user can load and control that user's session. No separate SIDE A username/password flow is planned.
+- **Credential handling:** MA credentials and Supabase server secrets stay server-side; never include service secrets in the browser bundle.
+
+This is the agreed target, not implemented. Google SSO, Supabase Auth, and Supabase Postgres session storage remain future work.
 
 ## System map
 
@@ -195,10 +203,10 @@ The service contract makes a future Gemini-backed search adapter replaceable wit
 
 - The mock generator is deterministic rules, not an AI model; results come from local fixtures.
 - Session queues live only in API process memory. Browser refresh restores the active session by its locally saved ID while that API process remains alive; an API restart clears the session and its queue.
-- MA playback is not tied to the browser's audio lifecycle: closing the tab stops its polling, but the current MA stream can continue. Because track advancement currently happens during session polling, the next item may not start until a client polls again. A different browser/device cannot discover the saved session ID. The desired behavior when the controlling app closes (continue playback versus stop after a client lease expires) is still undecided.
+- MA playback is not tied to the browser's audio lifecycle: closing the tab stops its polling, but the current MA stream can continue. Because track advancement currently happens during session polling, the next item may not start until a client polls again. A different browser/device cannot discover the saved session ID. The agreed signed-in target is for the backend coordinator to continue the shared session independently of browser lifetime; that always-running coordinator is not implemented yet.
 - The browser stores the MA server address, port, and access token in localStorage. The token is masked in Settings and can be cleared there. On app load the UI attempts to reconnect if the API reports MA disconnected. The active MA connection itself remains in API process memory.
 - Music Assistant streaming requires a reachable MA server and an available selected MA player. Track position is polled from MA; whole-queue remaining time is an estimate based on LYNX's private track durations and current position.
 - LYNX owns the canonical ten-track sequence. MA sees only the current stream; neither the MA queue nor the browser receives LYNX's upcoming tracks.
 - Runtime contracts are TypeScript types; request schemas/validation are currently hand-written in the routes.
-- SQLite session repository, WebSocket playback events, provider-neutral playback/device interfaces, MA and Spotify session adapters, Docker Compose, and PWA support are planned.
+- Google SSO, Supabase Auth and Postgres session storage, WebSocket playback events, provider-neutral playback/device interfaces, Spotify adapter, Docker Compose, and PWA support are planned.
 - v0.1 product rules remain: exactly ten distinct playable tracks, one shuffle, hidden queue, no skip/next/previous/replay, and no listening-history or feedback personalisation.

@@ -6,6 +6,13 @@
 
 SIDE A / LYNX is a **music selector and playback controller**, not an audio player or proxy. It will never receive, decode, relay, or store audio streams. LYNX selects tracks and a playback device through the chosen provider's API, then sends playback controls. The provider streams audio directly to its selected player. Music Assistant control is implemented; Spotify control is future work. The mock provider simulates playback and produces no audio.
 
+## Sign-in and shared sessions — agreed direction
+
+- **No signup:** SIDE A stays browser-scoped. The browser remembers its session ID; the running LYNX API holds the queue in memory. Other browsers/devices cannot discover or control that session.
+- **Google sign-in:** Cross-browser/device sync and control are enabled. Google SSO authenticates the listener through Supabase Auth; Supabase Postgres stores sessions linked to that Supabase user ID. An always-running LYNX playback coordinator owns progression independently of open browser tabs. Any SIDE A instance signed in as the same user can restore and control the shared session.
+
+This is the agreed target, not implemented yet. Google SSO, Supabase Auth, and durable Supabase session storage remain future work. MA credentials must be stored server-side in the hosted design, never in a public client bundle.
+
 > **Project status:** The React/Vite three-tab frontend calls a Fastify API for mood-session preparation and playback controls. A deterministic local mock mood analyzer returns 20 suggestions from the supplied 40-track collection. LYNX resolves ten distinct playable tracks through the selected source and keeps their order in its own private session queue. With Music Assistant selected, LYNX sends only the current track to MA; when it finishes, LYNX sends the next. MA never receives the ten-track queue. A simulated mock playback source remains available. The browser stores the active session ID and can restore it after refresh while the API is running; the queue itself remains in API memory and is lost if the API restarts.
 
 ## What v0.1 is
@@ -46,11 +53,11 @@ The system is divided into product, application, and provider layers:
 - **Shared contracts:** TypeScript models for providers, tracks, playback devices, preparation progress, session snapshots, and playback commands. The client snapshot exposes the current track, progress, and aggregate remaining queue duration; the backend retains the hidden queue.
 - **LYNX backend:** A Node.js and TypeScript service built with Fastify. It coordinates mock mood analysis, provider resolution, exact-ten enforcement, one-time shuffle, private queue ownership, and source-specific playback.
 - **Provider boundary:** The mood analyzer is separate from the playback provider. LYNX uses provider APIs to resolve tracks, select a player, and control playback. Music Assistant streams audio directly to its selected player; LYNX owns the multi-track session sequence and never handles audio bytes. The mock source simulates resolution/playback. Future providers can implement the same selection/control boundary.
-- **Persistence:** The browser stores the active session ID, MA token, server address/port, provider, and selected device in localStorage. The API owns the actual queue in memory. SQLite session storage, including survival across API restarts, remains planned.
+- **Persistence:** Today the browser stores the active session ID, MA token, server address/port, provider, and selected device in localStorage; the API owns the queue in memory. Signed-in cross-device sessions are planned for Supabase Postgres and will be linked to the authenticated user.
 - **Live updates (planned):** WebSocket events can carry playback state, track changes, progress, and completion from the backend to connected clients.
 - **Local development and delivery:** Docker Compose is the planned local orchestration path. A Progressive Web App (PWA) experience is a future direction for installability and a polished app-like shell.
 
-The frontend never owns or receives the full queue. Playback decisions and queue progression stay on the backend. The browser stores a session ID and can restore it after refresh while the API process is running. Cross-browser/device session discovery and durable shared sessions are not implemented.
+The frontend never owns or receives the full queue. Playback decisions and queue progression stay on the backend. Today, the browser stores a session ID and can restore it after refresh while the API process is running; cross-browser/device discovery and durable shared sessions are not yet implemented.
 
 ## Technology direction
 
@@ -58,12 +65,12 @@ The frontend never owns or receives the full queue. Playback decisions and queue
 | --- | --- |
 | Frontend | React, TypeScript, Vite |
 | Backend | Node.js, TypeScript, Fastify |
-| Session persistence | SQLite |
+| Shared session persistence | Supabase Postgres, linked to the authenticated Supabase user |
 | Playback updates | WebSocket |
 | Local orchestration | Docker Compose |
 | App-like experience | PWA direction |
 
-React, TypeScript, Vite, Node.js, TypeScript, and Fastify are implemented. SQLite, WebSocket events, Docker Compose, and PWA packaging remain planned.
+React, TypeScript, Vite, Node.js, TypeScript, and Fastify are implemented. Google SSO, Supabase Auth/Postgres, WebSocket events, Docker Compose, and PWA packaging remain planned.
 
 ## Run the scaffold
 
@@ -106,17 +113,19 @@ Useful commands:
 - Route play, pause, resume, stop, and reset through the selected source.
 - Send playback events and progress over WebSocket; advance tracks automatically and complete after track ten.
 - Restore a session after browser refresh using its saved ID; keep the private queue server-side.
-- Persist the hidden queue through API restarts with SQLite.
+- Add Google SSO and Supabase Auth without requiring a separate SIDE A username/password.
+- Persist sessions and the hidden queue in Supabase Postgres, scoped to the signed-in user for cross-device control.
 - Add Docker Compose for local development and document the eventual PWA direction.
 
 ### Later releases — Additional providers and durability
 
 - Add Spotify and other providers behind the same provider contract.
 - Define provider-specific account linking, device behavior, playback capabilities, and error handling.
+- Keep no-signup use browser-scoped; signed-in users can restore their shared session from any device.
 - Revisit session recovery and deployment needs based on real provider behavior.
 
 Spotify and additional provider integrations remain future work; Music Assistant playback is part of the current v0.1 implementation.
 
 ## Current status
 
-The three-tab metro-inspired frontend uses API-backed sessions and a Now Playing view-model mapping. The local mock mood analyzer returns 20 suggestions from the supplied 40-track Tamil collection. The Music Assistant path resolves ten unique playable tracks; LYNX keeps the sequence in its private backend queue and sends one URI at a time to MA for streaming. MA reports current-stream progress; LYNX owns track progression and returns only aggregate remaining queue duration. The mock source remains simulated. Settings stores the MA token locally, masks it in the access-token field, offers a clear button, and reconnects on load when the API reports a disconnected MA provider. Provider and selected player are stored locally, and the MA player is also selectable on Mood. The app restores a saved session ID after browser refresh while the API is still running. SQLite persistence across API restarts, WebSocket events, Docker Compose, and PWA functionality remain unimplemented.
+The three-tab metro-inspired frontend uses API-backed sessions and a Now Playing view-model mapping. The local mock mood analyzer returns 20 suggestions from the supplied 40-track Tamil collection. The Music Assistant path resolves ten unique playable tracks; LYNX keeps the sequence in its private backend queue and sends one URI at a time to MA for streaming. MA reports current-stream progress; LYNX owns track progression and returns only aggregate remaining queue duration. The mock source remains simulated. Settings stores the MA token locally, masks it in the access-token field, offers a clear button, and reconnects on load when the API reports a disconnected MA provider. Provider and selected player are stored locally, and the MA player is also selectable on Mood. The app restores a saved session ID after browser refresh while the API is still running. Google SSO, Supabase Auth/Postgres session persistence, Spotify, WebSocket events, Docker Compose, and PWA functionality remain unimplemented.
