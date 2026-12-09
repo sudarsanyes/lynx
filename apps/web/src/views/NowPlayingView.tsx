@@ -44,17 +44,20 @@ export function NowPlayingView({
     setArtworkLookupKey(null);
 
     const track = session?.currentTrack;
-    if (!session || !track?.providerTrackId || !track.artworkUrl?.startsWith("data:image/svg+xml")) return;
+    const needsCatalogueArtwork = !track?.artworkUrl || track.artworkUrl.startsWith("data:image/svg+xml");
+    if (!session || !track?.providerTrackId || !needsCatalogueArtwork) return;
 
     const key = `${session.id}:${track.providerTrackId}`;
     let active = true;
     setArtworkLookupKey(key);
     void onFindAlbumArtwork(session.id, track.providerTrackId)
       .then((url) => {
-        if (active && url) setFallbackArtwork({ key, url });
+        if (!active) return;
+        if (url) setFallbackArtwork({ key, url });
+        else if (track.artworkUrl) setFailedArtworkUrl(track.artworkUrl);
       })
       .catch(() => {
-        // Keep the local cover when the open artwork catalogue has no match.
+        if (active && track.artworkUrl) setFailedArtworkUrl(track.artworkUrl);
       });
     return () => { active = false; };
   }, [session?.id, session?.currentTrack?.providerTrackId, session?.currentTrack?.artworkUrl, onFindAlbumArtwork]);
@@ -124,7 +127,7 @@ export function NowPlayingView({
         <div
           className="album-art"
           role="img"
-          aria-label={"Monochrome abstract artwork for " + viewModel.title}
+          aria-label={"Album artwork for " + viewModel.title}
         >
           {displayedArtworkUrl && failedArtworkUrl !== displayedArtworkUrl ? (
             <img
@@ -134,12 +137,7 @@ export function NowPlayingView({
               onError={() => void handleArtworkError()}
             />
           ) : (
-            <>
-              <span className="album-art-ring album-art-ring-one" />
-              <span className="album-art-ring album-art-ring-two" />
-              <span className="album-art-center" />
-              <span className="album-art-caption">SIDE A</span>
-            </>
+            <img className="album-art-image" src="/side-a-icon.svg" alt="" />
           )}
         </div>
 

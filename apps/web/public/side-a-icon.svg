@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">SIDE A cassette</title>
+  <rect width="512" height="512" fill="#000" />
+
+  <!-- Flat, high-contrast cassette tile in the SIDE A monochrome palette. -->
+  <rect x="56" y="88" width="400" height="336" rx="18" fill="#f3f3f3" />
+  <rect x="84" y="116" width="344" height="86" fill="#000" />
+  <text x="106" y="171" fill="#f3f3f3" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="700" letter-spacing="1">SIDE</text>
+  <text x="394" y="180" fill="#f3f3f3" font-family="Arial, Helvetica, sans-serif" font-size="76" font-weight="700" text-anchor="end">A</text>
+
+  <circle cx="174" cy="302" r="58" fill="#000" />
+  <circle cx="338" cy="302" r="58" fill="#000" />
+  <circle cx="174" cy="302" r="26" fill="#f3f3f3" />
+  <circle cx="338" cy="302" r="26" fill="#f3f3f3" />
+  <circle cx="174" cy="302" r="8" fill="#000" />
+  <circle cx="338" cy="302" r="8" fill="#000" />
+
+  <path d="M174 244v32m-58 26h32m26 58v-32m58-26h-32m138-58v32m-58 26h32m26 58v-32m58-26h-32" fill="none" stroke="#f3f3f3" stroke-width="8" stroke-linecap="square" />
+  <path d="M200 302h112" fill="none" stroke="#000" stroke-width="8" />
+
+  <path d="M112 386h288" fill="none" stroke="#000" stroke-width="8" />
+  <circle cx="96" cy="228" r="6" fill="#000" />
+  <circle cx="416" cy="228" r="6" fill="#000" />
+</svg>
