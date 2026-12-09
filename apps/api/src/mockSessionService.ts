@@ -7,9 +7,10 @@ import type {
   SessionSnapshot,
   SessionQueueResponse,
   SessionStatus,
+  MoodTrackSuggestion,
   Track,
 } from "@lynx/contracts";
-import type { MoodSearchService } from "./mockMoodSearchService.js";
+import type { MoodSearchService } from "./moodSearchService.js";
 import { findAlbumArtwork } from "./albumArtworkService.js";
 import {
   commandMusicAssistantQueue,
@@ -17,6 +18,7 @@ import {
   getMusicAssistantStatus,
   playMusicAssistantTrack,
   resolveMusicAssistantCandidate,
+  type MusicAssistantCandidateMatch,
 } from "./musicAssistantProvider.js";
 import {
   deletePlaybackSession,
@@ -77,14 +79,20 @@ export class MockSessionService {
         providerId: "music-assistant",
         name: player.name,
       };
-      distinctPlayableTracks = await resolveTenMusicAssistantTracks(result.tracks);
+      const resolvedCandidates = await resolveAllMusicAssistantSuggestions(result.suggestions);
+      distinctPlayableTracks = resolvedCandidates.slice(0, 10).map((match) => match.track);
     } else if (request.providerId === "mock") {
-      distinctPlayableTracks = Array.from(
-        new Map(result.tracks
-          .slice(0, 10)
-          .filter((track) => track.durationMs > 0)
-          .map((track) => [track.providerTrackId, track])).values(),
-      );
+      distinctPlayableTracks = result.suggestions.slice(0, 10).map((suggestion, index) => ({
+        id: `mock-${crypto.randomUUID()}`,
+        providerId: "mock",
+        providerTrackId: `mock-${crypto.randomUUID()}`,
+        title: suggestion.title,
+        artist: suggestion.artist,
+        album: suggestion.album ?? "",
+        ...(suggestion.releaseYear ? { releaseYear: suggestion.releaseYear } : {}),
+        durationMs: 210_000 + ((index * 7_919) % 80_000),
+        artworkUrl: null,
+      }));
     } else {
       throw new Error("This provider is not available yet.");
     }
@@ -128,7 +136,10 @@ export class MockSessionService {
       this.sessions.delete(snapshot.id);
       throw error;
     }
-    return { session: this.withQueueRemaining(stored) };
+    return {
+      session: this.withQueueRemaining(stored),
+      ...(result.debug ? { debug: result.debug } : {}),
+    };
   }
 
   async get(sessionId: string, owner: SessionOwnerContext | null = null): Promise<SessionSnapshot | null> {
@@ -432,23 +443,30 @@ export class MockSessionService {
   }
 }
 
-async function resolveTenMusicAssistantTracks(candidates: Track[]): Promise<Track[]> {
-  const resolved: Track[] = [];
-  const seen = new Set<string>();
+async function resolveAllMusicAssistantSuggestions(
+  suggestions: MoodTrackSuggestion[],
+): Promise<Array<MusicAssistantCandidateMatch & { suggestionRank: number }>> {
+  const resolved: Array<MusicAssistantCandidateMatch & { suggestionRank: number }> = [];
   const batchSize = 4;
 
-  for (let offset = 0; offset < candidates.length && resolved.length < 10; offset += batchSize) {
+  // Search every Gemini suggestion, then rank unique playable MA matches by metadata fit.
+  for (let offset = 0; offset < suggestions.length; offset += batchSize) {
     const batch = await Promise.all(
-      candidates.slice(offset, offset + batchSize).map(resolveMusicAssistantCandidate),
+      suggestions.slice(offset, offset + batchSize).map(async (suggestion, index) => ({
+        match: await resolveMusicAssistantCandidate(suggestion),
+        suggestionRank: offset + index,
+      })),
     );
-
-    for (const track of batch) {
-      if (!track || seen.has(track.providerTrackId)) continue;
-      seen.add(track.providerTrackId);
-      resolved.push(track);
-      if (resolved.length === 10) break;
+    for (const { match, suggestionRank } of batch) {
+      if (match) resolved.push({ ...match, suggestionRank });
     }
   }
 
-  return resolved;
+  resolved.sort((left, right) => right.matchScore - left.matchScore || left.suggestionRank - right.suggestionRank);
+  const seen = new Set<string>();
+  return resolved.filter(({ track }) => {
+    if (seen.has(track.providerTrackId)) return false;
+    seen.add(track.providerTrackId);
+    return true;
+  });
 }

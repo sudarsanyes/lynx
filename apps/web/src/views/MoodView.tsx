@@ -8,9 +8,7 @@ import type {
   SessionPreparationProgress,
   SessionStatus,
   MusicAssistantConnectionStatus,
-  PlaybackDevice,
   SessionSnapshot,
-  Track,
 } from "@lynx/contracts";
 
 type PreparationState = "idle" | "preparing" | "ready";
@@ -45,15 +43,6 @@ const preparationSteps: SessionPreparationProgress[] = [
   },
 ];
 
-function getDirectTrackUrl(track: Track): string | null {
-  const [provider] = track.providerTrackId.split("://", 1);
-  if (provider.split("--", 1)[0] !== "ytmusic") return null;
-  const trackId = track.providerTrackId.match(/\/track\/([^/?#]+)/)?.[1];
-  return trackId
-    ? `https://music.youtube.com/watch?v=${encodeURIComponent(trackId)}`
-    : null;
-}
-
 function QueueReadyMark() {
   return (
     <span className="queue-ready-mark" aria-hidden="true">
@@ -72,8 +61,6 @@ type MoodViewProps = {
   selectedDeviceId: string | null;
   musicAssistantConnection: MusicAssistantConnectionStatus;
   onDeviceChange: (deviceId: string | null) => void;
-  currentTrack: Track | null;
-  selectedDevice: PlaybackDevice | null;
   sessionStatus: SessionStatus | null;
   onPrepareMood: (request: PrepareSessionRequest) => Promise<SessionSnapshot>;
   onStartSession: (sessionId: string) => Promise<void>;
@@ -88,8 +75,6 @@ export function MoodView({
   selectedDeviceId,
   musicAssistantConnection,
   onDeviceChange,
-  currentTrack,
-  selectedDevice,
   sessionStatus,
   onPrepareMood,
   onStartSession,
@@ -353,30 +338,6 @@ export function MoodView({
                 ? "music assistant · ten playable tracks kept offstage"
                 : "mock source · ten tracks kept offstage"}
             </p>
-            {providerId === "music-assistant" && currentTrack && (
-              <div className="stream-diagnostics" aria-label="Music Assistant playback details">
-                <span className="stream-diagnostic-value">
-                  {currentTrack.title} · {currentTrack.artist}
-                </span>
-                <span className="stream-diagnostic-separator" aria-hidden="true">•</span>
-                <code className="stream-diagnostic-value">{currentTrack.providerTrackId}</code>
-                {getDirectTrackUrl(currentTrack) && (
-                  <>
-                    <span className="stream-diagnostic-separator" aria-hidden="true">•</span>
-                    <a
-                      className="stream-diagnostic-value stream-diagnostic-link"
-                      href={getDirectTrackUrl(currentTrack) ?? undefined}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {getDirectTrackUrl(currentTrack)}
-                    </a>
-                  </>
-                )}
-                <span className="stream-diagnostic-separator" aria-hidden="true">•</span>
-                <span className="stream-diagnostic-value">♪ {selectedDevice?.name ?? "no player selected"}</span>
-              </div>
-            )}
             {starting && (
               <div className="preparation-status" role="status" aria-live="polite">
                 <span className="preparation-spinner" aria-hidden="true" />

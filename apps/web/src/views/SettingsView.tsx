@@ -489,7 +489,7 @@ export function SettingsView({
         </form>
       ) : (
         <p className="mock-provider-note">
-          The mock source uses the local catalogue and simulated playback.
+          The mock source simulates Gemini's suggested songs without connecting to Music Assistant.
         </p>
       )}
     </section>

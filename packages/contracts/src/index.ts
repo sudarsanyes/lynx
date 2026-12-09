@@ -26,7 +26,7 @@ export interface PrepareSessionRequest {
   selectedDeviceId?: string | null;
 }
 
-/** Internal generator input; shared so mock and future AI adapters use the same shape. */
+/** Internal mood-search input shared by all curation adapters. */
 export interface MoodSearchRequest {
   moodPrompt: string;
   requiredTrackCount: SessionTrackCount;
@@ -47,10 +47,30 @@ export interface Track {
   artworkUrl?: string | null;
 }
 
-/** Exactly twenty internal mock-analyzer suggestions passed to provider resolution; never returned to the browser. */
+/** A real-world song suggestion generated from a listener mood, before provider resolution. */
+export interface MoodTrackSuggestion {
+  title: string;
+  artist: string;
+  album?: string;
+  releaseYear?: number;
+}
+
+/** Development-only response details for inspecting Gemini shortlist generation. */
+export interface MoodSearchDiagnostic {
+  model: string;
+  prompt: {
+    systemInstruction: string;
+    userPrompt: string;
+  };
+  returnedSuggestionCount: number;
+  rawResponse: string;
+}
+
+/** Twenty ranked song suggestions, later resolved against the selected provider. */
 export interface MoodSearchResult {
-  tracks: Track[];
+  suggestions: MoodTrackSuggestion[];
   matchedThemes: string[];
+  debug?: MoodSearchDiagnostic;
 }
 
 export interface PlaybackDevice {
@@ -115,6 +135,8 @@ export interface SessionArtworkResponse {
 
 export interface PrepareSessionResponse {
   session: SessionSnapshot;
+  /** Development-only model diagnostic; removed by the API in production. */
+  debug?: MoodSearchDiagnostic;
 }
 
 export type SessionCommand = "play" | "pause" | "stop" | "reset";

@@ -2,6 +2,7 @@ import type {
   MusicAssistantConnectRequest,
   MusicAssistantConnectionStatus,
   MusicAssistantPlayer,
+  MoodTrackSuggestion,
   Track,
 } from "@lynx/contracts";
 
@@ -19,6 +20,11 @@ interface MusicAssistantConnection extends MusicAssistantConnectRequest {
 }
 
 let activeConnection: MusicAssistantConnection | null = null;
+
+export interface MusicAssistantCandidateMatch {
+  track: Track;
+  matchScore: number;
+}
 
 function makeBaseUrl(serverAddress: string, port: number): string {
   const host = serverAddress.trim().replace(/^https?:\/\//i, "");
@@ -241,7 +247,7 @@ function parseTrackImages(value: unknown, baseUrl: string): string | undefined {
   return undefined;
 }
 
-function mapMusicAssistantTrack(value: unknown, candidate: Track, baseUrl: string): Track | null {
+function mapMusicAssistantTrack(value: unknown, candidate: MoodTrackSuggestion, baseUrl: string): Track | null {
   const item = record(value);
   if (!item || item.is_playable === false) return null;
 
@@ -255,7 +261,7 @@ function mapMusicAssistantTrack(value: unknown, candidate: Track, baseUrl: strin
   const artistName = artists.join(", ") || candidate.artist;
   const albumName = typeof album?.name === "string"
     ? album.name
-    : typeof item.album === "string" ? item.album : candidate.album;
+    : typeof item.album === "string" ? item.album : candidate.album ?? "";
   const images = parseTrackImages(record(item.metadata)?.images, baseUrl);
 
   return {
@@ -265,16 +271,14 @@ function mapMusicAssistantTrack(value: unknown, candidate: Track, baseUrl: strin
     title,
     artist: artistName,
     album: albumName,
-    genre: candidate.genre,
-    language: candidate.language,
-    releaseYear: typeof item.year === "number" ? item.year : candidate.releaseYear,
+    ...(typeof item.year === "number" ? { releaseYear: item.year } : candidate.releaseYear ? { releaseYear: candidate.releaseYear } : {}),
     durationMs,
-    artworkUrl: images ?? candidate.artworkUrl,
+    artworkUrl: images,
   };
 }
 
-/** Resolve one analyzer candidate against the connected Music Assistant search index. */
-export async function resolveMusicAssistantCandidate(candidate: Track): Promise<Track | null> {
+/** Resolve one analyzer candidate to its best playable match in Music Assistant. */
+export async function resolveMusicAssistantCandidate(candidate: MoodTrackSuggestion): Promise<MusicAssistantCandidateMatch | null> {
   const connection = requireConnection();
   const baseUrl = makeBaseUrl(connection.serverAddress, connection.port);
   const result = await runCommand(
@@ -292,14 +296,31 @@ export async function resolveMusicAssistantCandidate(candidate: Track): Promise<
     ? record(result)?.tracks as unknown[]
     : Array.isArray(result) ? result : [];
   const targetTitle = normalizedTitle(candidate.title);
-  const matching = candidates.find((item) => {
-    const track = record(item);
-    if (!track || typeof track.name !== "string") return false;
-    const resultTitle = normalizedTitle(track.name);
-    return resultTitle === targetTitle || resultTitle.includes(targetTitle) || targetTitle.includes(resultTitle);
-  });
+  const targetArtist = normalizedTitle(candidate.artist);
+  const targetAlbum = normalizedTitle(candidate.album ?? "");
+  const matching = candidates
+    .map((value) => {
+      const item = record(value);
+      if (!item || typeof item.name !== "string") return null;
+      const track = mapMusicAssistantTrack(value, candidate, baseUrl);
+      if (!track) return null;
+      const resultTitle = normalizedTitle(track.title);
+      const titleMatches = resultTitle === targetTitle || resultTitle.includes(targetTitle) || targetTitle.includes(resultTitle);
+      if (!titleMatches) return null;
+      const resultArtist = normalizedTitle(parseTrackArtists(item.artists ?? item.artist).join(" "));
+      const resultAlbum = normalizedTitle(typeof item.album === "string" ? item.album : String(record(item.album)?.name ?? ""));
+      const artistMatches = !!resultArtist && !!targetArtist && (resultArtist === targetArtist || resultArtist.includes(targetArtist) || targetArtist.includes(resultArtist));
+      const albumMatches = !!targetAlbum && !!resultAlbum && (resultAlbum === targetAlbum || resultAlbum.includes(targetAlbum) || targetAlbum.includes(resultAlbum));
+      const score = (resultTitle === targetTitle ? 100 : 55)
+        + (artistMatches ? (resultArtist === targetArtist ? 40 : 25) : 0)
+        + (albumMatches ? (resultAlbum === targetAlbum ? 15 : 8) : 0)
+        + (candidate.releaseYear && track.releaseYear === candidate.releaseYear ? 2 : 0);
+      return { track, matchScore: score };
+    })
+    .filter((item): item is MusicAssistantCandidateMatch => item !== null)
+    .sort((left, right) => right.matchScore - left.matchScore)[0] ?? null;
 
-  return matching ? mapMusicAssistantTrack(matching, candidate, baseUrl) : null;
+  return matching;
 }
 
 /** Send only the current LYNX queue item to MA and start that one stream. */

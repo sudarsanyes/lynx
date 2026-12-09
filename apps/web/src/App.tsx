@@ -279,8 +279,6 @@ export function App() {
             selectedDeviceId={selectedDeviceId}
             musicAssistantConnection={musicAssistantConnection}
             onDeviceChange={changeDevice}
-            currentTrack={session?.currentTrack ?? null}
-            selectedDevice={session?.selectedDevice ?? null}
             sessionStatus={session?.status ?? null}
             onPrepareMood={prepareMood}
             onStartSession={startSession}

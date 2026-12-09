@@ -8,6 +8,37 @@ import type {
   SessionSnapshot,
 } from "@lynx/contracts";
 
+
+function logGeminiDiagnostic(label: string, value: unknown): void {
+  const diagnostic = value && typeof value === "object"
+    ? value as Record<string, unknown>
+    : { details: value };
+  console.group(`[LYNX Gemini debug] ${label}`);
+  console.log("Model:", diagnostic.model);
+  const prompt = diagnostic.prompt && typeof diagnostic.prompt === "object"
+    ? diagnostic.prompt as Record<string, unknown>
+    : null;
+  if (typeof prompt?.systemInstruction === "string") {
+    console.log("System instruction:\n" + prompt.systemInstruction);
+  }
+  if (typeof prompt?.userPrompt === "string") {
+    console.log("User prompt JSON:\n" + prompt.userPrompt);
+  }
+  if (typeof diagnostic.rawResponse === "string") {
+    try {
+      const response = JSON.parse(diagnostic.rawResponse) as { suggestions?: unknown };
+      if (Array.isArray(response.suggestions)) {
+        console.table(response.suggestions);
+      } else {
+        console.log("Gemini response:", response);
+      }
+    } catch {
+      console.log("Gemini raw response:", diagnostic.rawResponse);
+    }
+  }
+  console.groupEnd();
+}
+
 function requestHeaders(accessToken?: string, hasJsonBody = false): HeadersInit {
   const headers: Record<string, string> = {};
   if (hasJsonBody) headers["content-type"] = "application/json";
@@ -34,8 +65,13 @@ export async function prepareSession(
     headers: requestHeaders(accessToken, true),
     body: JSON.stringify(request),
   });
-  if (!response.ok) throw new Error(await errorMessage(response));
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: unknown; debug?: unknown } | null;
+    if (body?.debug) logGeminiDiagnostic("Shortlist rejected", body.debug);
+    throw new Error(typeof body?.error === "string" ? body.error : `LYNX API returned HTTP ${response.status}.`);
+  }
   const result = await response.json() as PrepareSessionResponse;
+  if (result.debug) logGeminiDiagnostic("Shortlist received", result.debug);
   return result.session;
 }
 

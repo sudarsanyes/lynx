@@ -11,7 +11,7 @@ import {
   disconnectMusicAssistant,
   getMusicAssistantStatus,
 } from "./musicAssistantProvider.js";
-import { MockMoodSearchService } from "./mockMoodSearchService.js";
+import { GeminiMoodSearchService } from "./geminiMoodSearchService.js";
 import { MockSessionService } from "./mockSessionService.js";
 import {
   authenticateSessionOwner,
@@ -20,14 +20,19 @@ import {
 import type { SessionOwnerContext } from "./supabaseSessionStore.js";
 
 const apiDirectory = dirname(fileURLToPath(import.meta.url));
-try {
-  process.loadEnvFile(resolve(apiDirectory, "../../web/.env.local"));
-} catch (error) {
-  if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+for (const envPath of [
+  resolve(apiDirectory, "../../web/.env.local"),
+  resolve(apiDirectory, "../.env.local"),
+]) {
+  try {
+    process.loadEnvFile(envPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
 }
 
 const app = Fastify({ logger: true });
-const sessionService = new MockSessionService(new MockMoodSearchService());
+const sessionService = new MockSessionService(new GeminiMoodSearchService());
 
 async function getSessionOwner(
   request: FastifyRequest,
@@ -105,12 +110,20 @@ app.post("/api/sessions/prepare", async (request, reply) => {
   if (owner === undefined) return;
 
   try {
-    return await sessionService.prepare(body as unknown as PrepareSessionRequest, owner);
+    const result = await sessionService.prepare(body as unknown as PrepareSessionRequest, owner);
+    if (process.env.NODE_ENV !== "production") return result;
+    return { session: result.session };
   } catch (error) {
     const message = error instanceof Error
       ? error.message
       : "Could not prepare a mood mix.";
-    return reply.code(422).send({ error: message });
+    const debug = error && typeof error === "object" && "debug" in error
+      ? (error as { debug?: unknown }).debug
+      : undefined;
+    return reply.code(422).send({
+      error: message,
+      ...(process.env.NODE_ENV !== "production" && debug ? { debug } : {}),
+    });
   }
 });
 

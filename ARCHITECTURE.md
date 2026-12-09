@@ -1,6 +1,6 @@
 # SIDE A / LYNX — Architecture Design
 
-> **Current status:** The phone-first React app sends mood prompts and provider/device selection to Fastify. A deterministic local analyzer returns 20 suggestions. For Music Assistant, LYNX resolves ten playable tracks, shuffles once, and keeps the sequence in its private queue. MA receives only the current track URI. Google sign-in uses Supabase Auth; signed-in users� session snapshot and private queue persist in Supabase Postgres under an owner-only RLS policy, and the API restores that state for the authenticated user. Guests remain in API memory. WebSocket events and an always-on playback coordinator remain future work.
+> **Current status:** The phone-first React app sends mood prompts and provider/device selection to Fastify. Gemini returns 20 song suggestions. For Music Assistant, LYNX searches all 20 in the MA catalogue, scores playable results by metadata fit, deduplicates them, selects the best ten, shuffles once, and keeps the sequence in its private queue. MA receives only the current track URI. Google sign-in uses Supabase Auth; signed-in users� session snapshot and private queue persist in Supabase Postgres under an owner-only RLS policy, and the API restores that state for the authenticated user. Guests remain in API memory. WebSocket events and an always-on playback coordinator remain future work.
 
 ## Playback boundary — finalized product decision
 
@@ -89,9 +89,10 @@ classDiagram
   class MoodSearchService {
     search(request): MoodSearchResult
   }
-  class MockMoodSearchService {
-    deterministic keyword / theme ranking
-    stable tie-break by prompt and track ID
+  class GeminiMoodSearchService {
+    search(request): MoodSearchResult
+    return 20 title / artist / album suggestions
+    validate distinct candidate count
   }
   class MockSessionService {
     prepare(request): PrepareSessionResponse
@@ -107,7 +108,7 @@ classDiagram
     withQueueRemaining(session)
     advanceIfPlaying(session, now)
     refreshMusicAssistantState(session)
-    resolveTenMusicAssistantTracks(candidates)
+    resolveAllMusicAssistantSuggestions(suggestions): search all 20; rank and select best ten
   }
   class AlbumArtworkService {
     findAlbumArtwork(track): string | null
@@ -133,7 +134,7 @@ classDiagram
     connectToMusicAssistant(config)
     getMusicAssistantStatus()
     disconnectMusicAssistant()
-    resolveMusicAssistantCandidate(track)
+    resolveMusicAssistantCandidate(suggestion)
     playMusicAssistantTrack(playerId, track)
     commandMusicAssistantQueue(playerId, command)
     getMusicAssistantQueueState(playerId): state / elapsed / current URI
@@ -155,8 +156,9 @@ classDiagram
     session / preparation / track types
     MA connection / player types
   }
-  class CatalogueFixtures {
-    mockCatalogue: Track[40]
+  class MusicAssistantCatalogue {
+    search(title, artist): MusicAssistantTrack[]
+    resolved by MAProviderModule
   }
   class PrimaryNavigation {
     Mood / Now / Settings pivot
@@ -179,11 +181,11 @@ classDiagram
   FastifyRoutes --> MAProviderModule
   FastifyRoutes ..> Contracts
   MockSessionService --> AlbumArtworkService : fallback lookup
-  MockSessionService --> MockMoodSearchService
-  MockMoodSearchService ..|> MoodSearchService
+  MockSessionService --> GeminiMoodSearchService
+  GeminiMoodSearchService ..|> MoodSearchService
   MockSessionService --> MAProviderModule : selected source
-  MockMoodSearchService --> CatalogueFixtures
-  MockMoodSearchService ..> Contracts
+  MAProviderModule --> MusicAssistantCatalogue : search every suggestion
+  GeminiMoodSearchService ..> Contracts
   MockSessionService ..> Contracts
   NowPlayingView --> NowPlayingViewModel
   NowPlayingView --> LynxApiModule : on title tap
@@ -197,7 +199,8 @@ classDiagram
 | `SessionTrackCount` | Literal `10`; required mix size. |
 | `Track` | Provider-neutral track IDs, title, artist, album, duration, optional tags and artwork. |
 | `MoodSearchRequest` | Internal curation input: `moodPrompt`, `requiredTrackCount: 10`, `candidateCount: 20`. |
-| `MoodSearchResult` | Internal JSON result with 20 candidate `tracks` and `matchedThemes`; not returned to the browser. |
+| `MoodTrackSuggestion` | Gemini song suggestion with title, artist, and optional album/year; resolved by the selected provider. |
+| `MoodSearchResult` | Internal JSON result with 20 `suggestions` and matched themes; not returned to the browser. |
 | `PrepareSessionRequest` | Public request: `moodPrompt`, `providerId`, optional `selectedDeviceId`. |
 | `SessionSnapshot` | Public state: current track/number, total, status, position, device, timestamps, and aggregate `queueRemainingMs`; excludes upcoming tracks and queue contents. |
 | `SessionQueueResponse` | On-demand response `{ sessionId, tracks }` containing the canonical ten-track order after the user taps the Now Playing title. |
@@ -230,9 +233,9 @@ classDiagram
 | Module | Responsibility / key functions |
 | --- | --- |
 | `server.ts` | Creates Fastify and service instances; validates optional Supabase bearer tokens; exposes health, MA, prepare, active-session, get, on-demand queue reveal, artwork lookup, and command routes. Guest routes remain available without auth. |
-| `mockMoodSearchService.ts` | Declares `MoodSearchService` interface and local deterministic analyzer; ranks the fixture list by prompt terms and mood/theme rules, with a stable prompt/track-ID tie-break; no model or network call. |
-| `mockCatalogue.ts` | 40 supplied Tamil track fixtures with metadata, artwork, genre/language/year, and durations. |
-| `mockSessionService.ts` | Session orchestrator: analyzer shortlist, MA candidate resolution or mock selection, exact-ten enforcement, one shuffle, private queue, snapshot and remaining-time calculation, progression/MA polling; persists and restores owner sessions through Supabase while retaining guest sessions in memory. |
+| `moodSearchService.ts` | Provider-neutral `MoodSearchService.search(request)` boundary for mood-to-candidate curation. |
+| `geminiMoodSearchService.ts` | Sends the mood prompt to Gemini, validates 20 distinct title/artist suggestions, and returns matched themes plus development diagnostics. |
+| `mockSessionService.ts` | Session orchestrator: Gemini shortlist, search all 20 suggestions through MA, rank and deduplicate playable matches or simulate ten suggestions, select the best ten, one shuffle, private queue, snapshot/progression; persists owner sessions through Supabase and keeps guest sessions in memory. |
 | `supabaseSessionStore.ts` | Verifies Supabase access tokens and saves, loads, or deletes one current session per user through the caller-scoped Supabase client; no service-role key is used. |
 | `musicAssistantProvider.ts` | Module-level connection state; validates endpoint, reads server info/players, searches/maps playable MA tracks and artwork, starts one URI at a time, sends queue commands, and reads playback state. |
 | `albumArtworkService.ts` | Best-effort MusicBrainz release search by exact album and artist, then Cover Art Archive front-cover URL; caches hits/misses and rate-limits catalogue queries. |
@@ -240,18 +243,18 @@ classDiagram
 ## Request and data flow
 
 1. The mood form sends `{ moodPrompt, providerId, selectedDeviceId }` to `POST /api/sessions/prepare`. While the request is pending, MoodView cycles through four display messages every 700ms; the API does not stream preparation progress events.
-2. `MockMoodSearchService` ranks the supplied 40-track collection and returns an internal `MoodSearchResult` shortlist.
-3. If MA is selected, `MockSessionService` resolves candidates in ranked batches with MA `music/search` (`media_types: ["track"]`), mapping result URI, track metadata, duration, and artwork. It continues down the shortlist until it has ten unique playable matches or fails without creating a partial session. With mock selected, it uses ten local fixtures.
+2. `GeminiMoodSearchService` interprets the prompt and returns 20 distinct title/artist/album suggestions as an internal `MoodSearchResult`.
+3. If MA is selected, `MockSessionService` searches all 20 suggestions in batches through MA `music/search` (`media_types: ["track"]`), scores playable results by title, artist, album, and year fit, then deduplicates by MA URI. LYNX keeps the ten highest-scoring unique playable matches or fails without creating a partial session. With mock selected, it simulates the first ten Gemini suggestions without a local fixture catalogue.
 4. The session service shuffles the ten resolved tracks exactly once and stores the canonical sequence in a private backend queue. For signed-in users, it upserts the full queue and snapshot to that user's Supabase row; guests keep it in API process memory.
 5. The API returns `{ session }`, containing current track and progress plus aggregate `queueRemainingMs` (unplayed part of the current track and later tracks). The browser never receives the shortlist or queue in ordinary snapshots. Signed-in calls include a Supabase bearer token; the API validates the user and loads the active session under RLS. Guest clients restore by session ID while the API retains its in-memory session. Tapping the Now Playing title explicitly calls `GET /api/sessions/:sessionId/queue` and reveals the stored order; tapping the title again or the revealed list hides it.
 6. On start, the LYNX API sends only the current URI to `player_queues/play_media` using `option: "replace"` and the selected player queue ID. MA streams that item directly to the selected MA player; audio does not pass through LYNX. Play/pause/stop target the current stream; reset stops and clears it. Mock sessions continue using simulated progression.
 7. While playing an MA session, the browser polls once per second and the backend reads the current stream's state, elapsed time, and current media URI. If MA reports a different URI from LYNX's private lineup, LYNX updates the public track number and metadata; if MA reports idle at track completion, LYNX starts the next URI. MA never receives the ten-track sequence.
 
-The service contract makes a future Gemini-backed search adapter replaceable without changing the session contract or UI. A real implementation should keep prompt interpretation/candidate selection behind `MoodSearchService`, and still pass all results through catalogue resolution, playability checks, and exact-ten validation.
+Gemini is isolated behind `MoodSearchService`; replacing the model does not change the session contract or UI. Gemini suggests real-world songs from the prompt; Music Assistant is the catalogue resolver, and all results still pass playability checks and exact-ten validation. The Gemini key and model are server environment settings, and the API key is never sent to the browser.
 
 ## Current limits and next architecture steps
 
-- The mock generator is deterministic rules, not an AI model; results come from local fixtures.
+- Gemini generates song suggestions without a fixture catalogue; Music Assistant must be connected to resolve its suggestions. The server needs a Gemini API key for mood preparation.
 - Signed-in sessions persist in Supabase per user, including the hidden queue; guest sessions live only in API process memory and are lost on API restart. API availability is still required for all playback control. A client on another device must reach the same API. The API must reconnect to MA to control an existing MA stream.
 - MA playback is not tied to the browser's audio lifecycle: closing the tab stops its polling, but the current MA stream can continue. Because track advancement currently happens during session polling, the next item may not start until a client polls again. Persisted state makes the session discoverable to another signed-in client, but automatic advancement without a connected client requires a future always-on playback coordinator.
 - The browser stores the MA server address, port, and access token in localStorage. The token is masked in Settings and can be cleared there. On app load the UI attempts to reconnect if the API reports MA disconnected. The active MA connection itself remains in API process memory.
