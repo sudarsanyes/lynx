@@ -4,6 +4,7 @@ import type { MoodSearchService } from "./moodSearchService.js";
 interface GeminiSuggestionResponse {
   suggestions?: unknown;
   matchedThemes?: unknown;
+  moodSummary?: unknown;
 }
 
 const outputSchema = {
@@ -23,8 +24,9 @@ const outputSchema = {
       },
     },
     matchedThemes: { type: "ARRAY", items: { type: "STRING" } },
+    moodSummary: { type: "STRING" },
   },
-  required: ["suggestions", "matchedThemes"],
+  required: ["suggestions", "matchedThemes", "moodSummary"],
 };
 
 function normalize(value: string): string {
@@ -67,6 +69,7 @@ export class GeminiMoodSearchService implements MoodSearchService {
       "For this request, return exactly 20 suggestions even though the final mix contains 10 tracks.",
       "Respect language, era, artist, and other constraints in the mood prompt. Do not invent titles or artists.",
       "Rank suggestions from strongest fit to loosest fit. Keep matchedThemes short.",
+      "Also return moodSummary: a concise, natural 3-7 word paraphrase of the listener mood prompt, preserving its defining style, era, and language. Do not include quotes or a sentence ending.",
     ].join(" ");
     const userPrompt = JSON.stringify({
       moodPrompt,
@@ -180,19 +183,26 @@ export class GeminiMoodSearchService implements MoodSearchService {
       throw Object.assign(new Error("Gemini could not return enough distinct song suggestions for this mix. Try another prompt."), { debug: diagnostic });
     }
 
+    const matchedThemes = result.matchedThemes
+      .filter((theme): theme is string => typeof theme === "string")
+      .map((theme) => theme.trim())
+      .filter(Boolean)
+      .slice(0, 8);
+    const moodSummary = (typeof result.moodSummary === "string" ? result.moodSummary : matchedThemes.slice(0, 2).join(" "))
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 72);
+
     return {
       suggestions,
+      ...(moodSummary ? { moodSummary } : {}),
       debug: {
         model: this.model,
         prompt: { systemInstruction, userPrompt },
         returnedSuggestionCount: suggestions.length,
         rawResponse: text,
       },
-      matchedThemes: result.matchedThemes
-        .filter((theme): theme is string => typeof theme === "string")
-        .map((theme) => theme.trim())
-        .filter(Boolean)
-        .slice(0, 8),
+      matchedThemes,
     };
   }
 }

@@ -62,6 +62,8 @@ type MoodViewProps = {
   musicAssistantConnection: MusicAssistantConnectionStatus;
   onDeviceChange: (deviceId: string | null) => void;
   sessionStatus: SessionStatus | null;
+  sessionMoodPrompt: string;
+  sessionMoodSummary: string | null;
   onPrepareMood: (request: PrepareSessionRequest) => Promise<SessionSnapshot>;
   onStartSession: (sessionId: string) => Promise<void>;
   onResumeQueue: () => void;
@@ -76,6 +78,8 @@ export function MoodView({
   musicAssistantConnection,
   onDeviceChange,
   sessionStatus,
+  sessionMoodPrompt,
+  sessionMoodSummary,
   onPrepareMood,
   onStartSession,
   onResumeQueue,
@@ -205,6 +209,8 @@ export function MoodView({
     sessionStatus === "playing" || sessionStatus === "paused" || sessionStatus === "stopped";
   const hasRestoredReadySession = sessionStatus === "ready" && !preparedSessionId;
   const hasResumableSession = canResumeQueue || hasRestoredReadySession;
+  const promptFallback = sessionMoodPrompt.trim().split(/\s+/).slice(0, 7).join(" ");
+  const playingMoodSummary = sessionMoodSummary?.trim() || promptFallback;
   const readyActionLabel = hasRestoredReadySession
     ? "open the ready mix"
     : canResumeQueue
@@ -216,7 +222,9 @@ export function MoodView({
     ? "your ten-track mix is ready."
     : canResumeQueue
     ? sessionStatus === "playing"
-      ? "your ten-track mix is already playing."
+      ? playingMoodSummary
+        ? `“${playingMoodSummary}” is playing.`
+        : "your mood mix is playing."
       : "your queue is waiting right where you left it."
     : "ten tracks, lined up and ready.";
   const progress: SessionPreparationProgress = preparationSteps[progressIndex];

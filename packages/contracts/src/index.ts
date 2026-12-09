@@ -70,6 +70,8 @@ export interface MoodSearchDiagnostic {
 export interface MoodSearchResult {
   suggestions: MoodTrackSuggestion[];
   matchedThemes: string[];
+  /** Short user-facing paraphrase of the listener's mood prompt. */
+  moodSummary?: string;
   debug?: MoodSearchDiagnostic;
 }
 
@@ -112,6 +114,8 @@ export interface SessionSnapshot {
   id: string;
   providerId: ProviderId;
   moodPrompt: string;
+  /** Gemini-generated short caption for the mood, retained with the session. */
+  moodSummary?: string;
   status: SessionStatus;
   currentTrack: Track | null;
   currentTrackNumber: number;

@@ -280,6 +280,8 @@ export function App() {
             musicAssistantConnection={musicAssistantConnection}
             onDeviceChange={changeDevice}
             sessionStatus={session?.status ?? null}
+            sessionMoodPrompt={session?.moodPrompt ?? ""}
+            sessionMoodSummary={session?.moodSummary ?? null}
             onPrepareMood={prepareMood}
             onStartSession={startSession}
             onResumeQueue={() => setActiveView("now-playing")}

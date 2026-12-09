@@ -111,6 +111,7 @@ export class MockSessionService {
       id: `${request.providerId}-session-${crypto.randomUUID()}`,
       providerId: request.providerId,
       moodPrompt: request.moodPrompt.trim(),
+      ...(result.moodSummary ? { moodSummary: result.moodSummary } : {}),
       status: "ready",
       currentTrack: queue[0],
       currentTrackNumber: 1,
