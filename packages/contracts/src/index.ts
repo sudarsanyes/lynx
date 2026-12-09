@@ -85,8 +85,8 @@ export type MusicAssistantConnectionStatus =
     };
 
 /**
- * Public client snapshot. The backend owns the queue and deliberately returns
- * only the current track and session progress, never the full track list.
+ * Public session snapshot. The backend keeps the queue private by default;
+ * the full order is returned only through the explicit queue-reveal endpoint.
  */
 export interface SessionSnapshot {
   id: string;
@@ -102,6 +102,15 @@ export interface SessionSnapshot {
   queueRemainingMs: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SessionQueueResponse {
+  sessionId: string;
+  tracks: Track[];
+}
+
+export interface SessionArtworkResponse {
+  artworkUrl: string | null;
 }
 
 export interface PrepareSessionResponse {

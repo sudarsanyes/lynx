@@ -1,6 +1,8 @@
 import "../styles/settings.css";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import type { Session } from "@supabase/supabase-js";
+import { isSupabaseConfigured, supabase } from "../services/supabase";
 import type {
   MusicAssistantConnectRequest,
   MusicAssistantConnectionStatus,
@@ -28,6 +30,31 @@ function readStoredValue(key: string): string | null {
   } catch {
     return null;
   }
+}
+
+function googleAuthErrorMessage(error: Error): string {
+  let detail = error.message;
+  try {
+    const response = JSON.parse(detail) as { msg?: unknown; message?: unknown };
+    if (typeof response.msg === "string") detail = response.msg;
+    else if (typeof response.message === "string") detail = response.message;
+  } catch {
+    // Supabase may return a plain-text auth error instead of JSON.
+  }
+
+  if (/invalid api key|invalid api_key/i.test(detail)) {
+    return "Supabase rejected the key. Put the current project publishable key in apps/web/.env.local, then restart the web app.";
+  }
+  if (/unsupported provider|provider is not enabled/i.test(detail)) {
+    return "Google sign-in is not enabled in Supabase yet. Enable Google under Authentication → Sign In / Providers and add your Google OAuth client ID and secret.";
+  }
+  if (/code verifier not found|pkce/i.test(detail)) {
+    return "Google returned to a different browser session. Start sign-in again and finish it in this same browser profile and tab.";
+  }
+  if (/redirect.*(allow|url|not permitted)|url.*not allowed/i.test(detail)) {
+    return "Add this app URL to Supabase Auth → URL Configuration → Redirect URLs, then try again.";
+  }
+  return detail;
 }
 
 async function requestConnection(
@@ -65,6 +92,116 @@ export function SettingsView({
   selectedDeviceIdRef.current = selectedDeviceId;
   const [connectionState, setConnectionState] = useState<"idle" | "connecting" | "error">("idle");
   const [connectionMessage, setConnectionMessage] = useState("");
+  const [authSession, setAuthSession] = useState<Session | null>(null);
+  const authEventReceived = useRef(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authMessage, setAuthMessage] = useState("");
+
+  useEffect(() => {
+    const authClient = supabase;
+    if (!authClient) return;
+
+    let active = true;
+    const { data: { subscription } } = authClient.auth.onAuthStateChange((_event, session) => {
+      authEventReceived.current = true;
+      setAuthSession(session);
+      setAuthMessage("");
+    });
+
+    const callbackUrl = new URL(window.location.href);
+    const authCode = callbackUrl.searchParams.get("code");
+    const callbackError = callbackUrl.searchParams.get("error_description")
+      ?? callbackUrl.searchParams.get("error");
+
+    function clearOAuthCallback() {
+      for (const key of ["code", "error", "error_description", "error_code", "error_uri"]) {
+        callbackUrl.searchParams.delete(key);
+      }
+      window.history.replaceState(window.history.state, "", callbackUrl.toString());
+    }
+
+    async function restoreAuthSession() {
+      if (callbackError) {
+        clearOAuthCallback();
+        setAuthMessage(googleAuthErrorMessage(new Error(callbackError)));
+        return;
+      }
+
+      if (authCode) {
+        setAuthBusy(true);
+        try {
+          const { data, error } = await authClient!.auth.exchangeCodeForSession(authCode);
+          clearOAuthCallback();
+          if (!active) return;
+          if (error) {
+            setAuthMessage(googleAuthErrorMessage(error));
+            return;
+          }
+          authEventReceived.current = true;
+          setAuthSession(data.session);
+          setAuthMessage("");
+        } catch (error) {
+          clearOAuthCallback();
+          if (active) {
+            setAuthMessage(error instanceof Error ? error.message : "Could not complete Google sign-in.");
+          }
+        } finally {
+          if (active) setAuthBusy(false);
+        }
+        return;
+      }
+
+      // Restore persisted auth state, but do not let a slower initial read overwrite a newer
+      // SIGNED_IN or SIGNED_OUT event received while that read was in flight.
+      const { data, error } = await authClient!.auth.getSession();
+      if (!active) return;
+      if (error) setAuthMessage(error.message);
+      if (!authEventReceived.current) setAuthSession(data.session);
+    }
+
+    void restoreAuthSession();
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  async function signInWithGoogle() {
+    if (!supabase) {
+      setAuthMessage("add the Supabase URL and publishable key to enable sign-in.");
+      return;
+    }
+
+    setAuthBusy(true);
+    setAuthMessage("");
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) {
+      setAuthMessage(googleAuthErrorMessage(error));
+      setAuthBusy(false);
+    }
+  }
+
+  async function signOutFromGoogle() {
+    if (!supabase) return;
+    setAuthBusy(true);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        setAuthMessage(error.message);
+      } else {
+        setAuthSession(null);
+        setAuthMessage("");
+      }
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? error.message : "Could not sign out.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
 
   function applyConnection(
     connected: Extract<MusicAssistantConnectionStatus, { connected: true }>,
@@ -185,6 +322,49 @@ export function SettingsView({
 
   return (
     <section className="view-panel settings-view" aria-label="Settings">
+      <div className="account-signin">
+        {authSession?.user ? (
+          <div className="account-signed-in">
+            <p className="account-status">
+              signed in as <span>{authSession.user.email ?? "google account"}</span>
+            </p>
+            <button
+              className="account-signout"
+              type="button"
+              onClick={() => void signOutFromGoogle()}
+              disabled={authBusy}
+            >
+              {authBusy ? "signing out…" : "sign out"}
+            </button>
+          </div>
+        ) : (
+          <button
+            className="google-signin-button"
+            type="button"
+            onClick={() => void signInWithGoogle()}
+            disabled={authBusy}
+          >
+            <span className="google-mark" aria-hidden="true">G</span>
+            <span>{authBusy ? "opening google…" : "sign in with google"}</span>
+          </button>
+        )}
+        <p className="account-kicker">
+          {authSession?.user
+            ? "signed in · shared session sync across devices is next."
+            : "sign in to set up your side a account · synced sessions across devices are next."}
+        </p>
+        {!isSupabaseConfigured && (
+          <p className="settings-status settings-status-error" role="status">
+            Supabase sign-in needs its URL and publishable key in the web environment.
+          </p>
+        )}
+        {authMessage && (
+          <p className="settings-status settings-status-error" role="alert">
+            {authMessage}
+          </p>
+        )}
+      </div>
+
       <div className="provider-heading">
         <label className="visually-hidden" htmlFor="provider">
           Music provider

@@ -2,9 +2,18 @@ import type {
   PrepareSessionRequest,
   PrepareSessionResponse,
   SessionCommandRequest,
+  SessionArtworkResponse,
   SessionCommandResponse,
+  SessionQueueResponse,
   SessionSnapshot,
 } from "@lynx/contracts";
+
+function requestHeaders(accessToken?: string, hasJsonBody = false): HeadersInit {
+  const headers: Record<string, string> = {};
+  if (hasJsonBody) headers["content-type"] = "application/json";
+  if (accessToken) headers.authorization = `Bearer ${accessToken}`;
+  return headers;
+}
 
 async function errorMessage(response: Response): Promise<string> {
   try {
@@ -18,10 +27,11 @@ async function errorMessage(response: Response): Promise<string> {
 
 export async function prepareSession(
   request: PrepareSessionRequest,
+  accessToken?: string,
 ): Promise<SessionSnapshot> {
   const response = await fetch("/api/sessions/prepare", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: requestHeaders(accessToken, true),
     body: JSON.stringify(request),
   });
   if (!response.ok) throw new Error(await errorMessage(response));
@@ -29,21 +39,62 @@ export async function prepareSession(
   return result.session;
 }
 
-export async function getSession(sessionId: string): Promise<SessionSnapshot> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`);
+export async function getSession(
+  sessionId: string,
+  accessToken?: string,
+): Promise<SessionSnapshot> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+    headers: requestHeaders(accessToken),
+  });
   if (!response.ok) throw new Error(await errorMessage(response));
   const result = await response.json() as { session: SessionSnapshot };
   return result.session;
 }
 
+export async function findSessionTrackArtwork(
+  sessionId: string,
+  providerTrackId: string,
+  accessToken?: string,
+): Promise<string | null> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/artwork`, {
+    method: "POST",
+    headers: requestHeaders(accessToken, true),
+    body: JSON.stringify({ providerTrackId }),
+  });
+  if (!response.ok) throw new Error(await errorMessage(response));
+  const result = await response.json() as SessionArtworkResponse;
+  return result.artworkUrl;
+}
+
+export async function getSessionQueue(
+  sessionId: string,
+  accessToken?: string,
+): Promise<SessionQueueResponse> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/queue`, {
+    headers: requestHeaders(accessToken),
+  });
+  if (!response.ok) throw new Error(await errorMessage(response));
+  return await response.json() as SessionQueueResponse;
+}
+
+export async function getActiveSession(accessToken: string): Promise<SessionSnapshot | null> {
+  const response = await fetch("/api/sessions/active", {
+    headers: requestHeaders(accessToken),
+  });
+  if (!response.ok) throw new Error(await errorMessage(response));
+  const result = await response.json() as { session: SessionSnapshot | null };
+  return result.session;
+}
+
 export async function sendSessionCommand(
   request: SessionCommandRequest,
+  accessToken?: string,
 ): Promise<SessionCommandResponse> {
   const response = await fetch(
     `/api/sessions/${encodeURIComponent(request.sessionId)}/commands`,
     {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: requestHeaders(accessToken, true),
       body: JSON.stringify({ command: request.command }),
     },
   );

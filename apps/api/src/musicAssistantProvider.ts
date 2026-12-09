@@ -215,18 +215,33 @@ function parseTrackArtists(value: unknown): string[] {
   });
 }
 
-function parseTrackImages(value: unknown): string | undefined {
+function parseTrackImages(value: unknown, baseUrl: string): string | undefined {
   if (!Array.isArray(value)) return undefined;
   for (const item of value) {
     const image = record(item);
-    if (typeof image?.path === "string" && /^https?:\/\//i.test(image.path)) {
-      return image.path;
+    if (!image) continue;
+
+    const imagePath = typeof image.path === "string" ? image.path : "";
+    if (image.remotely_accessible === true && /^https?:\/\//i.test(imagePath)) {
+      return imagePath;
+    }
+
+    // Music Assistant image paths are often internal provider paths, not browser URLs.
+    // Prefer the canonical proxy ID when available; older server schemas use a path query.
+    if (typeof image.proxy_id === "string" && image.proxy_id) {
+      return `${baseUrl}/imageproxy/${encodeURIComponent(image.proxy_id)}?size=512`;
+    }
+
+    if (imagePath && typeof image.provider === "string" && image.provider) {
+      const encodedPath = encodeURIComponent(encodeURIComponent(imagePath));
+      const encodedProvider = encodeURIComponent(image.provider);
+      return `${baseUrl}/imageproxy?path=${encodedPath}&provider=${encodedProvider}&size=512`;
     }
   }
   return undefined;
 }
 
-function mapMusicAssistantTrack(value: unknown, candidate: Track): Track | null {
+function mapMusicAssistantTrack(value: unknown, candidate: Track, baseUrl: string): Track | null {
   const item = record(value);
   if (!item || item.is_playable === false) return null;
 
@@ -241,7 +256,7 @@ function mapMusicAssistantTrack(value: unknown, candidate: Track): Track | null 
   const albumName = typeof album?.name === "string"
     ? album.name
     : typeof item.album === "string" ? item.album : candidate.album;
-  const images = parseTrackImages(record(item.metadata)?.images);
+  const images = parseTrackImages(record(item.metadata)?.images, baseUrl);
 
   return {
     id: `ma-${encodeURIComponent(uri)}`,
@@ -261,8 +276,9 @@ function mapMusicAssistantTrack(value: unknown, candidate: Track): Track | null 
 /** Resolve one analyzer candidate against the connected Music Assistant search index. */
 export async function resolveMusicAssistantCandidate(candidate: Track): Promise<Track | null> {
   const connection = requireConnection();
+  const baseUrl = makeBaseUrl(connection.serverAddress, connection.port);
   const result = await runCommand(
-    makeBaseUrl(connection.serverAddress, connection.port),
+    baseUrl,
     connection.accessToken,
     "music/search",
     {
@@ -283,7 +299,7 @@ export async function resolveMusicAssistantCandidate(candidate: Track): Promise<
     return resultTitle === targetTitle || resultTitle.includes(targetTitle) || targetTitle.includes(resultTitle);
   });
 
-  return matching ? mapMusicAssistantTrack(matching, candidate) : null;
+  return matching ? mapMusicAssistantTrack(matching, candidate, baseUrl) : null;
 }
 
 /** Send only the current LYNX queue item to MA and start that one stream. */

@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
 import { BrandHeader } from "./components/BrandHeader";
 import { PrimaryNavigation } from "./components/PrimaryNavigation";
-import { getSession, prepareSession, sendSessionCommand } from "./services/lynxApi";
+import { findSessionTrackArtwork, getActiveSession, getSession, getSessionQueue, prepareSession, sendSessionCommand } from "./services/lynxApi";
+import { supabase } from "./services/supabase";
 import { MoodView } from "./views/MoodView";
 import { NowPlayingView } from "./views/NowPlayingView";
 import { SettingsView } from "./views/SettingsView";
@@ -10,6 +12,7 @@ import type {
   MusicAssistantConnectionStatus,
   ProviderId,
   SessionCommandRequest,
+  SessionQueueResponse,
   SessionSnapshot,
 } from "@lynx/contracts";
 import type { ViewId } from "./types";
@@ -62,6 +65,45 @@ export function App() {
     useState<MusicAssistantConnectionStatus>({ connected: false });
   const [moodResetVersion, setMoodResetVersion] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [authSession, setAuthSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const authUserIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
+
+    let active = true;
+    let receivedAuthEvent = false;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      receivedAuthEvent = true;
+      setAuthSession(nextSession);
+      setAuthReady(true);
+    });
+
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return;
+      if (error) setActionError(error.message);
+      if (!receivedAuthEvent) setAuthSession(data.session);
+      setAuthReady(true);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    const nextUserId = authSession?.user.id ?? null;
+    if (authUserIdRef.current !== nextUserId) {
+      setSession(null);
+      saveSessionId(null);
+    }
+    authUserIdRef.current = nextUserId;
+  }, [authSession?.user.id]);
 
   useEffect(() => {
     try {
@@ -84,15 +126,36 @@ export function App() {
   }, [selectedDeviceId]);
 
   useEffect(() => {
+    if (!authReady) return;
+
     let active = true;
     async function restoreSavedSession() {
-      const savedSessionId = readSavedSessionId();
-      if (!savedSessionId || session?.id) {
+      if (session?.id) {
         window.clearInterval(retryTimer);
         return;
       }
 
       try {
+        if (authSession?.access_token) {
+          const snapshot = await getActiveSession(authSession.access_token);
+          if (!active) return;
+          if (snapshot) {
+            setSession(snapshot);
+            setActionError(null);
+            saveSessionId(snapshot.id);
+          } else {
+            saveSessionId(null);
+          }
+          window.clearInterval(retryTimer);
+          return;
+        }
+
+        const savedSessionId = readSavedSessionId();
+        if (!savedSessionId) {
+          window.clearInterval(retryTimer);
+          return;
+        }
+
         const snapshot = await getSession(savedSessionId);
         if (!active) return;
         setSession(snapshot);
@@ -117,7 +180,7 @@ export function App() {
       active = false;
       window.clearInterval(retryTimer);
     };
-  }, [musicAssistantConnection.connected, session?.id]);
+  }, [authReady, authSession?.access_token, musicAssistantConnection.connected, session?.id]);
 
   function changeProvider(nextProviderId: Extract<ProviderId, "music-assistant" | "mock">) {
     if (nextProviderId === providerId) return;
@@ -138,7 +201,7 @@ export function App() {
 
     let active = true;
     const timer = window.setInterval(() => {
-      void getSession(session.id)
+      void getSession(session.id, authSession?.access_token)
         .then((snapshot) => {
           if (active) setSession(snapshot);
         })
@@ -151,11 +214,11 @@ export function App() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [session?.id, session?.status]);
+  }, [authSession?.access_token, session?.id, session?.status]);
 
   async function prepareMood(request: PrepareSessionRequest): Promise<SessionSnapshot> {
     setActionError(null);
-    const preparedSession = await prepareSession(request);
+    const preparedSession = await prepareSession(request, authSession?.access_token);
     setSession(preparedSession);
     saveSessionId(preparedSession.id);
     return preparedSession;
@@ -164,7 +227,10 @@ export function App() {
   async function startSession(sessionId: string) {
     setActionError(null);
     try {
-      const response = await sendSessionCommand({ sessionId, command: "play" });
+      const response = await sendSessionCommand(
+        { sessionId, command: "play" },
+        authSession?.access_token,
+      );
       if (!response.session) throw new Error("This prepared mix is no longer available.");
       setSession(response.session);
       saveSessionId(response.session.id);
@@ -179,7 +245,7 @@ export function App() {
 
     setActionError(null);
     try {
-      const response = await sendSessionCommand(request);
+      const response = await sendSessionCommand(request, authSession?.access_token);
       setSession(response.session);
       saveSessionId(response.session?.id ?? null);
       if (request.command === "reset") {
@@ -190,6 +256,12 @@ export function App() {
       setActionError(error instanceof Error ? error.message : "Could not update the session.");
     }
   }
+
+  const resolveAlbumArtwork = useCallback(
+    (sessionId: string, providerTrackId: string) =>
+      findSessionTrackArtwork(sessionId, providerTrackId, authSession?.access_token),
+    [authSession?.access_token],
+  );
 
   return (
     <div className="app-shell">
@@ -219,6 +291,8 @@ export function App() {
         <div className="view-slot" hidden={activeView !== "now-playing"}>
           <NowPlayingView
             session={session}
+            onFindAlbumArtwork={resolveAlbumArtwork}
+            onRevealQueue={(sessionId) => getSessionQueue(sessionId, authSession?.access_token)}
             onCommand={handleSessionCommand}
             onOpenMood={() => setActiveView("mood")}
             errorMessage={actionError}

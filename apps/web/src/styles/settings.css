@@ -1,5 +1,82 @@
-.settings-view {
-  padding-top: clamp(70px, 10vh, 96px);
+.account-signin {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin-bottom: clamp(24px, 4vh, 36px);
+}
+
+.google-signin-button {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 0 16px;
+  border: 1px solid #555;
+  border-radius: 0;
+  background: #f3f3f3;
+  color: #080808;
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 500;
+  text-transform: lowercase;
+}
+
+.google-signin-button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.google-mark {
+  color: #4285f4;
+  font-family: Arial, sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.account-kicker {
+  max-width: 290px;
+  margin: 0;
+  color: #828282;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.account-signed-in {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-status {
+  min-width: 0;
+  margin: 0;
+  color: #858585;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.account-status span {
+  color: #eee;
+}
+
+.account-signout {
+  padding: 7px 0 7px 10px;
+  border: 0;
+  background: transparent;
+  color: #aaa;
+  cursor: pointer;
+  font-size: 12px;
+  text-transform: lowercase;
+}
+
+.account-signout:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .provider-heading {

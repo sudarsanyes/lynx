@@ -3,7 +3,6 @@
   min-height: 100%;
   flex: 1;
   flex-direction: column;
-  padding-top: clamp(42px, 7vh, 64px);
 }
 
 .playback-error {
@@ -215,10 +214,6 @@
   font-size: 8px;
   text-align: center;
 }
-.empty-now-playing {
-  padding-top: clamp(92px, 13vh, 122px);
-}
-
 .empty-now-playing > p {
   margin: 14px 0 0;
   color: #888;
@@ -253,4 +248,98 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+
+.track-title-queue-toggle {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  text-align: left;
+  text-transform: inherit;
+}
+
+.track-title-queue-toggle:focus-visible {
+  outline: 1px solid var(--white);
+  outline-offset: 4px;
+}
+
+.queue-reveal-panel {
+  max-height: min(38vh, 300px);
+  margin-top: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #555 transparent;
+  scrollbar-width: thin;
+}
+
+.queue-reveal-status,
+.queue-reveal-error {
+  margin: 0;
+  color: #858585;
+  font-size: 11px;
+}
+
+.queue-reveal-error {
+  color: #ff9a9a;
+}
+
+.revealed-playback-queue {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.revealed-queue-track {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 3px;
+  border-top: 1px solid #252525;
+  cursor: pointer;
+}
+
+.revealed-queue-track.is-current {
+  color: var(--white);
+}
+
+.revealed-queue-number,
+.revealed-queue-marker {
+  color: #777;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.revealed-queue-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  color: #ddd;
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.revealed-queue-copy > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.revealed-queue-copy > span + span {
+  color: #777;
+  font-size: 10px;
+}
+
+.revealed-queue-track.is-current .revealed-queue-number,
+.revealed-queue-track.is-current .revealed-queue-marker {
+  color: var(--white);
 }

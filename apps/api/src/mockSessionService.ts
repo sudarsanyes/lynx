@@ -3,11 +3,14 @@ import type {
   PrepareSessionResponse,
   SessionCommandRequest,
   SessionCommandResponse,
+  SessionArtworkResponse,
   SessionSnapshot,
+  SessionQueueResponse,
   SessionStatus,
   Track,
 } from "@lynx/contracts";
 import type { MoodSearchService } from "./mockMoodSearchService.js";
+import { findAlbumArtwork } from "./albumArtworkService.js";
 import {
   commandMusicAssistantQueue,
   getMusicAssistantQueueState,
@@ -15,12 +18,19 @@ import {
   playMusicAssistantTrack,
   resolveMusicAssistantCandidate,
 } from "./musicAssistantProvider.js";
+import {
+  deletePlaybackSession,
+  loadPlaybackSession,
+  savePlaybackSession,
+} from "./supabaseSessionStore.js";
+import type { PersistedPlaybackSession, SessionOwnerContext } from "./supabaseSessionStore.js";
 
 interface StoredMockSession {
   snapshot: SessionSnapshot;
   queue: Track[];
   lastAdvancedAt: number;
   selectedDeviceId: string | null;
+  ownerUserId: string | null;
 }
 
 function shuffleOnce(tracks: Track[]): Track[] {
@@ -32,13 +42,16 @@ function shuffleOnce(tracks: Track[]): Track[] {
   return shuffled;
 }
 
-/** Backend-owned in-memory session queue; public responses contain a snapshot only. */
+/** Backend-owned queue; ordinary session responses contain a snapshot only. */
 export class MockSessionService {
   private readonly sessions = new Map<string, StoredMockSession>();
 
   constructor(private readonly moodSearch: MoodSearchService) {}
 
-  async prepare(request: PrepareSessionRequest): Promise<PrepareSessionResponse> {
+  async prepare(
+    request: PrepareSessionRequest,
+    owner: SessionOwnerContext | null = null,
+  ): Promise<PrepareSessionResponse> {
     const result = await this.moodSearch.search({
       moodPrompt: request.moodPrompt,
       requiredTrackCount: 10,
@@ -101,25 +114,81 @@ export class MockSessionService {
       updatedAt: timestamp,
     };
 
-    const stored = { snapshot, queue, lastAdvancedAt: now, selectedDeviceId };
+    const stored = {
+      snapshot,
+      queue,
+      lastAdvancedAt: now,
+      selectedDeviceId,
+      ownerUserId: owner?.userId ?? null,
+    };
     this.sessions.set(snapshot.id, stored);
+    try {
+      if (owner) await savePlaybackSession(owner, stored);
+    } catch (error) {
+      this.sessions.delete(snapshot.id);
+      throw error;
+    }
     return { session: this.withQueueRemaining(stored) };
   }
 
-  async get(sessionId: string): Promise<SessionSnapshot | null> {
-    const stored = this.sessions.get(sessionId);
-    if (!stored) return null;
+  async get(sessionId: string, owner: SessionOwnerContext | null = null): Promise<SessionSnapshot | null> {
+    const stored = owner
+      ? await this.restoreStoredSession(owner, sessionId)
+      : this.sessions.get(sessionId);
+    if (!stored || stored.ownerUserId !== (owner?.userId ?? null)) return null;
+
     if (stored.snapshot.providerId === "music-assistant" && stored.selectedDeviceId) {
       await this.refreshMusicAssistantState(stored);
-      return this.withQueueRemaining(stored);
+    } else {
+      this.advanceIfPlaying(stored, Date.now());
     }
-    this.advanceIfPlaying(stored, Date.now());
+    await this.persistIfOwned(stored, owner);
     return this.withQueueRemaining(stored);
   }
 
-  async command(request: SessionCommandRequest): Promise<SessionCommandResponse> {
-    const stored = this.sessions.get(request.sessionId);
-    if (!stored) return { command: request.command, session: null };
+  async getQueue(
+    sessionId: string,
+    owner: SessionOwnerContext | null = null,
+  ): Promise<SessionQueueResponse | null> {
+    const stored = owner
+      ? await this.restoreStoredSession(owner, sessionId)
+      : this.sessions.get(sessionId);
+    if (!stored || stored.ownerUserId !== (owner?.userId ?? null)) return null;
+    return { sessionId, tracks: [...stored.queue] };
+  }
+
+  async findArtworkFallback(
+    sessionId: string,
+    providerTrackId: string,
+    owner: SessionOwnerContext | null = null,
+  ): Promise<SessionArtworkResponse | null> {
+    const stored = owner
+      ? await this.restoreStoredSession(owner, sessionId)
+      : this.sessions.get(sessionId);
+    if (!stored || stored.ownerUserId !== (owner?.userId ?? null)) return null;
+    const track = stored.queue.find((item) => item.providerTrackId === providerTrackId);
+    if (!track) return null;
+    return { artworkUrl: await findAlbumArtwork(track) };
+  }
+
+  async getActive(owner: SessionOwnerContext): Promise<SessionSnapshot | null> {
+    const row = await loadPlaybackSession(owner);
+    if (!row) return null;
+    const stored = this.fromPersisted(row);
+    this.sessions.set(stored.snapshot.id, stored);
+    return this.get(stored.snapshot.id, owner);
+  }
+
+  async command(
+    request: SessionCommandRequest,
+    owner: SessionOwnerContext | null = null,
+  ): Promise<SessionCommandResponse> {
+    const stored = owner
+      ? await this.restoreStoredSession(owner, request.sessionId)
+      : this.sessions.get(request.sessionId);
+    if (!stored || stored.ownerUserId !== (owner?.userId ?? null)) {
+      return { command: request.command, session: null };
+    }
 
     const now = Date.now();
     if (stored.snapshot.providerId === "mock") this.advanceIfPlaying(stored, now);
@@ -128,7 +197,7 @@ export class MockSessionService {
       if (request.command === "reset") {
         await commandMusicAssistantQueue(stored.selectedDeviceId, "stop");
         await commandMusicAssistantQueue(stored.selectedDeviceId, "clear");
-        this.sessions.delete(request.sessionId);
+        await this.deleteStoredSession(request.sessionId, owner);
         return { command: request.command, session: null };
       }
 
@@ -152,7 +221,7 @@ export class MockSessionService {
     }
 
     if (request.command === "reset") {
-      this.sessions.delete(request.sessionId);
+      await this.deleteStoredSession(request.sessionId, owner);
       return { command: request.command, session: null };
     }
 
@@ -164,6 +233,7 @@ export class MockSessionService {
         updatedAt: new Date(now).toISOString(),
       };
       stored.lastAdvancedAt = now;
+      await this.persistIfOwned(stored, owner);
       return { command: request.command, session: this.withQueueRemaining(stored) };
     }
 
@@ -174,7 +244,46 @@ export class MockSessionService {
       updatedAt: new Date(now).toISOString(),
     };
     stored.lastAdvancedAt = now;
+    await this.persistIfOwned(stored, owner);
     return { command: request.command, session: this.withQueueRemaining(stored) };
+  }
+
+  private async restoreStoredSession(
+    owner: SessionOwnerContext,
+    sessionId: string,
+  ): Promise<StoredMockSession | null> {
+    const row = await loadPlaybackSession(owner, sessionId);
+    if (!row) return null;
+    const stored = this.fromPersisted(row);
+    this.sessions.set(stored.snapshot.id, stored);
+    return stored;
+  }
+
+  private fromPersisted(row: PersistedPlaybackSession): StoredMockSession {
+    const storedLastAdvancedAt = Date.parse(row.last_advanced_at);
+    return {
+      snapshot: row.snapshot,
+      queue: row.queue,
+      selectedDeviceId: row.selected_device_id,
+      lastAdvancedAt: Number.isFinite(storedLastAdvancedAt) ? storedLastAdvancedAt : Date.now(),
+      ownerUserId: row.user_id,
+    };
+  }
+
+  private async persistIfOwned(
+    stored: StoredMockSession,
+    owner: SessionOwnerContext | null,
+  ): Promise<void> {
+    stored.snapshot = this.withQueueRemaining(stored);
+    if (owner && stored.ownerUserId === owner.userId) await savePlaybackSession(owner, stored);
+  }
+
+  private async deleteStoredSession(
+    sessionId: string,
+    owner: SessionOwnerContext | null,
+  ): Promise<void> {
+    if (owner) await deletePlaybackSession(owner);
+    this.sessions.delete(sessionId);
   }
 
   private withQueueRemaining(stored: StoredMockSession): SessionSnapshot {

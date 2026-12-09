@@ -1,7 +1,3 @@
-.mood-view {
-  padding-top: clamp(20px, 3vh, 28px);
-}
-
 .mood-device-picker {
   display: grid;
   min-width: 0;
