@@ -264,6 +264,15 @@ classDiagram
 
 Gemini is isolated behind `MoodSearchService`; replacing the model does not change the session contract or UI. A single Gemini response returns real-world song suggestions and the concise summary used by Mood, avoiding a separate summary request. Music Assistant is the catalogue resolver, and all results still pass playability checks and exact-ten validation. The API returns raw prompt/response diagnostics only in development; the browser console presents them for debugging. The Gemini key and model are server environment settings, and the API key is never sent to the browser.
 
+## Hosting topology and deployment status
+
+- `vercel.json` builds the Vite web workspace from the monorepo root. The root `api/[...path].js` function forwards same-origin `/api/*` requests to `LYNX_API_ORIGIN` and adds a server-side `LYNX_PROXY_TOKEN`.
+- Fastify rejects direct API calls without that shared secret when configured. The secret is configured only on Vercel's server function and the persistent API host; it is never sent to the browser.
+- The persistent Fastify service must run on a host that can reach Music Assistant's private home-network address. It needs a stable HTTPS endpoint or tunnel for Vercel; Vercel itself cannot route directly to `192.168.x.x`.
+- The API keeps the MA connection and guest session queue in process memory, so the stateful Fastify service must remain persistent. Hosting it only as independent Vercel function instances would make those features unreliable.
+- Before making the site public, configure deployment access protection or API rate limits. The proxy secret protects the API origin, but does not prevent visitors from calling the public Vercel proxy.
+- The repository is prepared for this split deployment, but the Vercel project, API endpoint, and matching secrets still need configuration; no hosted deployment is active yet.
+
 ## Current limits and next architecture steps
 
 - Gemini generates song suggestions without a fixture catalogue; Music Assistant must be connected to resolve its suggestions. The server needs a Gemini API key for mood preparation.

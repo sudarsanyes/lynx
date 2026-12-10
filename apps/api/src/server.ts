@@ -1,4 +1,5 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
+import { timingSafeEqual } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -33,6 +34,23 @@ for (const envPath of [
 
 const app = Fastify({ logger: true });
 const sessionService = new MockSessionService(new GeminiMoodSearchService());
+
+app.addHook("onRequest", async (request, reply) => {
+  const expectedToken = process.env.LYNX_PROXY_TOKEN;
+  if (!expectedToken) {
+    if (process.env.NODE_ENV === "production") {
+      return reply.code(503).send({ error: "The API proxy secret is not configured." });
+    }
+    return;
+  }
+
+  const providedToken = request.headers["x-lynx-proxy-token"];
+  const expected = Buffer.from(expectedToken);
+  const provided = typeof providedToken === "string" ? Buffer.from(providedToken) : Buffer.alloc(0);
+  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+    return reply.code(403).send({ error: "This API is available only through the SIDE A app." });
+  }
+});
 
 async function getSessionOwner(
   request: FastifyRequest,

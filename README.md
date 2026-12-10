@@ -72,6 +72,27 @@ The frontend does not receive the full queue during normal session updates; the 
 | Local orchestration | npm workspaces and concurrent Vite/Fastify dev servers (implemented); Docker Compose is future work |
 | App-like experience | PWA direction (future work) |
 
+## Vercel hosting
+
+The repository is configured for a Vercel web deployment from the repository root: Vercel builds the `@lynx/web` workspace and serves `apps/web/dist`. Requests under `/api/*` go through a small Vercel Function proxy to the persistent LYNX API, keeping the browser same-origin and the proxy credential out of client code.
+
+The Fastify API must run on an always-on host that can reach Music Assistant on the home network. Vercel cannot directly reach the private `192.168.x.x` Music Assistant address, and LYNX currently keeps the active MA connection and guest queue in API process memory. Expose the persistent API to Vercel through a stable HTTPS endpoint/tunnel; do not expose the MA server itself. Before sharing the Vercel URL publicly, add access protection or request limits because guest session routes do not require a SIDE A account.
+
+Set these Vercel environment variables:
+
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+- `LYNX_API_ORIGIN` — HTTPS origin for the persistent API, with no path.
+- `LYNX_PROXY_TOKEN` — long random secret shared with the API host; server-side only.
+
+Set these on the API host:
+
+- `GEMINI_API_KEY` and optional `GEMINI_MODEL`
+- `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+- `LYNX_PROXY_TOKEN` — the same secret used by the Vercel project.
+
+Local development leaves `LYNX_PROXY_TOKEN` unset and continues to use the Vite `/api` proxy. The Vercel project and API endpoint still need to be linked/configured before a working hosted deployment can be published.
+
 React, TypeScript, Vite, Node.js, and Fastify are implemented. Google OAuth and Supabase Auth are integrated. Supabase Postgres per-user session persistence and its RLS migration are implemented. WebSocket events, Docker Compose, an always-on playback coordinator, and PWA packaging remain planned.
 
 ## Run locally
