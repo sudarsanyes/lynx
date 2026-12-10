@@ -28,9 +28,26 @@ module.exports = async function handler(request, response) {
     if (origin.protocol !== "https:" || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) {
       throw new Error("Expected an HTTPS origin without a path.");
     }
-    const path = request.url || "/api/health";
-    if (!path.startsWith("/api/")) throw new Error("Unexpected API route.");
-    upstreamUrl = new URL(path, origin.origin);
+
+    const incomingUrl = new URL(request.url || "/api/relay", `https://${request.headers.host || "vercel.local"}`);
+    const targetPath = incomingUrl.searchParams.get("target") || "";
+    const segments = targetPath.split("/");
+    const supportedTarget =
+      targetPath === "health" ||
+      (segments[0] === "providers" && segments.length > 1) ||
+      (segments[0] === "sessions" && segments.length > 1);
+    if (
+      !supportedTarget ||
+      segments.some((segment) => !/^[A-Za-z0-9_-]+$/.test(segment))
+    ) {
+      response.statusCode = 404;
+      response.end("Not found.");
+      return;
+    }
+
+    incomingUrl.searchParams.delete("target");
+    upstreamUrl = new URL(`/api/${segments.join("/")}`, origin.origin);
+    upstreamUrl.search = incomingUrl.searchParams.toString();
   } catch {
     response.statusCode = 503;
     response.setHeader("content-type", "application/json; charset=utf-8");

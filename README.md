@@ -74,7 +74,7 @@ The frontend does not receive the full queue during normal session updates; the 
 
 ## Vercel hosting
 
-The repository is configured for a Vercel web deployment from the repository root: Vercel builds the `@lynx/web` workspace and serves `apps/web/dist`. Requests under `/api/*` go through a small Vercel Function proxy to the persistent LYNX API, keeping the browser same-origin and the proxy credential out of client code.
+The repository is configured for a Vercel web deployment from the repository root: Vercel builds the `@lynx/web` workspace and serves `apps/web/dist`. Rewrites route `/api/health`, `/api/providers/*`, and `/api/sessions/*` through the standard `/api/relay` Vercel Function to the persistent LYNX API, keeping the browser same-origin and the proxy credential out of client code.
 
 The Fastify API must run on an always-on host that can reach Music Assistant on the home network. Vercel cannot directly reach the private `192.168.x.x` Music Assistant address, and LYNX currently keeps the active MA connection and guest queue in API process memory. Expose the persistent API to Vercel through a stable HTTPS endpoint/tunnel; do not expose the MA server itself. Before sharing the Vercel URL publicly, add access protection or request limits because guest session routes do not require a SIDE A account.
 

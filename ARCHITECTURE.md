@@ -266,7 +266,7 @@ Gemini is isolated behind `MoodSearchService`; replacing the model does not chan
 
 ## Hosting topology and deployment status
 
-- `vercel.json` builds the Vite web workspace from the monorepo root. The root `api/[...path].js` function forwards same-origin `/api/*` requests to `LYNX_API_ORIGIN` and adds a server-side `LYNX_PROXY_TOKEN`.
+- `vercel.json` builds the Vite web workspace from the monorepo root and rewrites `/api/health`, `/api/providers/*`, and `/api/sessions/*` to the root `api/relay.js` function. That function forwards requests to `LYNX_API_ORIGIN` and adds the server-side `LYNX_PROXY_TOKEN`.
 - Fastify rejects direct API calls without that shared secret when configured. The secret is configured only on Vercel's server function and the persistent API host; it is never sent to the browser.
 - The persistent Fastify service must run on a host that can reach Music Assistant's private home-network address. It needs a stable HTTPS endpoint or tunnel for Vercel; Vercel itself cannot route directly to `192.168.x.x`.
 - The API keeps the MA connection and guest session queue in process memory, so the stateful Fastify service must remain persistent. Hosting it only as independent Vercel function instances would make those features unreliable.
