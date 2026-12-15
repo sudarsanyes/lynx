@@ -1,5 +1,5 @@
 import type { MoodSearchRequest, MoodSearchResult, MoodTrackSuggestion } from "@lynx/contracts";
-import type { MoodSearchService } from "./moodSearchService.js";
+import type { MoodSearchConfiguration, MoodSearchService } from "./moodSearchService.js";
 
 interface GeminiSuggestionResponse {
   suggestions?: unknown;
@@ -43,16 +43,15 @@ function parseSuggestionResponse(value: unknown): GeminiSuggestionResponse {
 
 /** Turns a free-form mood into ranked song suggestions; the selected provider resolves them. */
 export class GeminiMoodSearchService implements MoodSearchService {
-  constructor(
-    private readonly apiKey = process.env.GEMINI_API_KEY,
-    private readonly model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
-  ) {}
+  private readonly defaultModel = "gemini-3.5-flash-lite";
 
-  async search(request: MoodSearchRequest): Promise<MoodSearchResult> {
+  async search(request: MoodSearchRequest, configuration?: MoodSearchConfiguration): Promise<MoodSearchResult> {
     const moodPrompt = request.moodPrompt.trim();
+    const apiKey = configuration?.apiKey?.trim();
+    const model = configuration?.model?.trim() || this.defaultModel;
     if (!moodPrompt) throw new Error("Describe a mood before asking for a mix.");
-    if (!this.apiKey) {
-      throw new Error("Gemini is not configured. Add GEMINI_API_KEY to apps/api/.env.local and restart the API.");
+    if (!apiKey) {
+      throw new Error("Gemini is not configured. Add an API key in Settings.");
     }
     if (
       !Number.isInteger(request.requiredTrackCount) || request.requiredTrackCount < 1 ||
@@ -76,13 +75,13 @@ export class GeminiMoodSearchService implements MoodSearchService {
       finalMixSize: request.requiredTrackCount,
       shortlistSize: request.candidateCount,
     });
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
     let response: Response;
     try {
       response = await fetch(endpoint, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": this.apiKey },
+        headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemInstruction }] },
           contents: [{ role: "user", parts: [{ text: userPrompt }] }],
@@ -111,12 +110,12 @@ export class GeminiMoodSearchService implements MoodSearchService {
       } catch {
         providerMessage = errorText;
       }
-      providerMessage = providerMessage.replaceAll(this.apiKey, "[redacted]").slice(0, 240);
+      providerMessage = providerMessage.replaceAll(apiKey, "[redacted]").slice(0, 240);
       if (response.status === 401 || response.status === 403) {
         throw new Error(`Gemini rejected the API key or access (HTTP ${response.status}).${providerMessage ? ` ${providerMessage}` : ""}`);
       }
       if (response.status === 404) {
-        throw new Error(`Gemini could not find model "${this.model}" (HTTP 404). Choose an available model in apps/api/.env.local.${providerMessage ? ` ${providerMessage}` : ""}`);
+        throw new Error(`Gemini could not find model "${model}" (HTTP 404). Check the model in Settings.${providerMessage ? ` ${providerMessage}` : ""}`);
       }
       if (response.status === 429) throw new Error("Gemini rate limit reached. Wait a moment and try again.");
       throw new Error(`Gemini mood search failed (HTTP ${response.status}).${providerMessage ? ` ${providerMessage}` : ""}`);
@@ -170,7 +169,7 @@ export class GeminiMoodSearchService implements MoodSearchService {
 
     if (suggestions.length !== request.candidateCount) {
       const diagnostic = {
-        model: this.model,
+        model,
         prompt: { systemInstruction, userPrompt },
         expectedSuggestionCount: request.candidateCount,
         receivedSuggestionCount: result.suggestions.length,
@@ -197,7 +196,7 @@ export class GeminiMoodSearchService implements MoodSearchService {
       suggestions,
       ...(moodSummary ? { moodSummary } : {}),
       debug: {
-        model: this.model,
+        model,
         prompt: { systemInstruction, userPrompt },
         returnedSuggestionCount: suggestions.length,
         rawResponse: text,

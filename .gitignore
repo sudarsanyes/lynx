@@ -145,6 +145,10 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
 
+# Electron desktop build output and generated public app config
+release/
+apps/desktop/desktop-config.json
+
 # Astro generated types
 .astro/
 

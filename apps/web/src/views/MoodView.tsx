@@ -3,7 +3,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import type {
   PrepareSessionRequest,
-  ProviderId,
   SessionPreparationPhase,
   SessionPreparationProgress,
   SessionStatus,
@@ -57,7 +56,6 @@ function QueueReadyMark() {
 type MoodViewProps = {
   resetVersion: number;
   configurationVersion: number;
-  providerId: Extract<ProviderId, "music-assistant" | "mock">;
   selectedDeviceId: string | null;
   musicAssistantConnection: MusicAssistantConnectionStatus;
   onDeviceChange: (deviceId: string | null) => void;
@@ -73,7 +71,6 @@ type MoodViewProps = {
 export function MoodView({
   resetVersion,
   configurationVersion,
-  providerId,
   selectedDeviceId,
   musicAssistantConnection,
   onDeviceChange,
@@ -146,7 +143,7 @@ export function MoodView({
     const requestConfigurationVersion = configurationVersionRef.current;
     const request: PrepareSessionRequest = {
       moodPrompt,
-      providerId,
+      providerId: "music-assistant",
       selectedDeviceId,
     };
 
@@ -233,8 +230,7 @@ export function MoodView({
 
   return (
     <section className="view-panel mood-view" aria-labelledby="mood-title">
-      {providerId === "music-assistant" && (
-        <div className="mood-device-picker">
+      <div className="mood-device-picker">
           <label className="mood-device-label" htmlFor="mood-playback-device">
             playback device
           </label>
@@ -257,8 +253,7 @@ export function MoodView({
               </option>
             ))}
           </select>
-        </div>
-      )}
+      </div>
 
       <h1
         className="page-title mood-title-prompt-trigger"
@@ -341,11 +336,7 @@ export function MoodView({
               <QueueReadyMark />
               <span>{readyMessage}</span>
             </div>
-            <p className="queue-preview-note">
-              {providerId === "music-assistant"
-                ? "music assistant · ten playable tracks kept offstage"
-                : "mock source · ten tracks kept offstage"}
-            </p>
+            <p className="queue-preview-note">music assistant · ten playable tracks kept offstage</p>
             {starting && (
               <div className="preparation-status" role="status" aria-live="polite">
                 <span className="preparation-spinner" aria-hidden="true" />

@@ -3,18 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { isSupabaseConfigured, supabase } from "../services/supabase";
+import { getSavedSecret, saveSecret } from "../services/desktopSettings";
 import type {
   MusicAssistantConnectRequest,
   MusicAssistantConnectionStatus,
-  ProviderId,
 } from "@lynx/contracts";
 
-type Provider = Extract<ProviderId, "music-assistant" | "mock">;
-
 type SettingsViewProps = {
-  providerId: Provider;
   selectedDeviceId: string | null;
-  onProviderChange: (providerId: Provider) => void;
   onDeviceChange: (deviceId: string | null) => void;
   onConnectionStatusChange: (status: MusicAssistantConnectionStatus) => void;
 };
@@ -23,6 +19,8 @@ const tokenStorageKey = "lynx.musicAssistantAccessToken";
 const addressStorageKey = "lynx.musicAssistantServerAddress";
 const portStorageKey = "lynx.musicAssistantPort";
 const reconnectStorageKey = "lynx.musicAssistantAutoReconnect";
+const geminiApiKeyStorageKey = "lynx.geminiApiKey";
+const geminiModelStorageKey = "lynx.geminiModel";
 
 function readStoredValue(key: string): string | null {
   try {
@@ -73,9 +71,7 @@ async function requestConnection(
 }
 
 export function SettingsView({
-  providerId,
   selectedDeviceId,
-  onProviderChange,
   onDeviceChange,
   onConnectionStatusChange,
 }: SettingsViewProps) {
@@ -84,7 +80,13 @@ export function SettingsView({
   );
   const [port, setPort] = useState(() => readStoredValue(portStorageKey) ?? "8095");
   const [accessToken, setAccessToken] = useState(() =>
-    readStoredValue(tokenStorageKey) ?? "",
+    "",
+  );
+  const [geminiApiKey, setGeminiApiKey] = useState(() =>
+    "",
+  );
+  const [geminiModel, setGeminiModel] = useState(() =>
+    readStoredValue(geminiModelStorageKey) ?? "gemini-3.5-flash-lite",
   );
   const [connection, setConnection] = useState<MusicAssistantConnectionStatus>({ connected: false });
   const selectedPlayerId = selectedDeviceId ?? "";
@@ -94,8 +96,44 @@ export function SettingsView({
   const [connectionMessage, setConnectionMessage] = useState("");
   const [authSession, setAuthSession] = useState<Session | null>(null);
   const authEventReceived = useRef(false);
+  const handledAuthCodes = useRef(new Set<string>());
   const [authBusy, setAuthBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState("");
+  const [geminiSettingsMessage, setGeminiSettingsMessage] = useState("");
+
+  async function saveGeminiApiKey(value: string) {
+    setGeminiApiKey(value);
+    try {
+      await saveSecret("geminiApiKey", value.trim());
+    } catch {
+      setGeminiSettingsMessage("could not save the Gemini key securely on this device");
+    }
+  }
+
+  function saveGeminiModel(value: string) {
+    setGeminiModel(value);
+    try {
+      if (value.trim()) window.localStorage.setItem(geminiModelStorageKey, value.trim());
+      else window.localStorage.removeItem(geminiModelStorageKey);
+    } catch {
+      setGeminiSettingsMessage("could not save the Gemini model in this browser");
+    }
+  }
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      getSavedSecret("musicAssistantAccessToken"),
+      getSavedSecret("geminiApiKey"),
+    ]).then(([token, apiKey]) => {
+      if (!active) return;
+      setAccessToken(token ?? "");
+      setGeminiApiKey(apiKey ?? "");
+    }).catch(() => {
+      if (active) setGeminiSettingsMessage("could not read saved secure settings on this device");
+    });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     const authClient = supabase;
@@ -159,10 +197,42 @@ export function SettingsView({
       if (!authEventReceived.current) setAuthSession(data.session);
     }
 
+    const unsubscribeDesktopAuth = window.sideaDesktop?.onAuthCallback((url) => {
+      let callback: URL;
+      try { callback = new URL(url); } catch { return; }
+      const code = callback.searchParams.get("code");
+      const error = callback.searchParams.get("error_description") ?? callback.searchParams.get("error");
+      if (error) {
+        setAuthMessage(googleAuthErrorMessage(new Error(error)));
+        setAuthBusy(false);
+        return;
+      }
+      if (!code) {
+        setAuthMessage("Google returned without a sign-in code. Try signing in again.");
+        setAuthBusy(false);
+        return;
+      }
+      if (handledAuthCodes.current.has(code)) return;
+      handledAuthCodes.current.add(code);
+      setAuthBusy(true);
+      void authClient!.auth.exchangeCodeForSession(code).then(({ data, error: exchangeError }) => {
+        if (!active) return;
+        if (exchangeError) setAuthMessage(googleAuthErrorMessage(exchangeError));
+        else {
+          authEventReceived.current = true;
+          setAuthSession(data.session);
+          setAuthMessage("");
+        }
+      }).catch((error) => {
+        if (active) setAuthMessage(error instanceof Error ? error.message : "Could not complete Google sign-in.");
+      }).finally(() => { if (active) setAuthBusy(false); });
+    });
+
     void restoreAuthSession();
 
     return () => {
       active = false;
+      unsubscribeDesktopAuth?.();
       subscription.unsubscribe();
     };
   }, []);
@@ -175,13 +245,25 @@ export function SettingsView({
 
     setAuthBusy(true);
     setAuthMessage("");
-    const { error } = await supabase.auth.signInWithOAuth({
+    const { data, error } = await supabase.auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: window.location.origin },
+      options: {
+        redirectTo: window.sideaDesktop ? "sidea://auth/callback" : window.location.origin,
+        ...(window.sideaDesktop ? { skipBrowserRedirect: true } : {}),
+      },
     });
     if (error) {
       setAuthMessage(googleAuthErrorMessage(error));
       setAuthBusy(false);
+      return;
+    }
+    if (window.sideaDesktop && data.url) {
+      try {
+        await window.sideaDesktop.openExternal(data.url);
+      } catch (error) {
+        setAuthMessage(error instanceof Error ? error.message : "Could not open Google sign-in.");
+        setAuthBusy(false);
+      }
     }
   }
 
@@ -235,7 +317,7 @@ export function SettingsView({
         }
 
         onConnectionStatusChange({ connected: false });
-        const savedToken = readStoredValue(tokenStorageKey);
+        const savedToken = await getSavedSecret("musicAssistantAccessToken");
         if (!savedToken || readStoredValue(reconnectStorageKey) === "false") return;
 
         setConnectionState("connecting");
@@ -278,7 +360,8 @@ export function SettingsView({
       };
       const connected = await requestConnection(config);
       try {
-        window.localStorage.setItem(tokenStorageKey, accessToken);
+        await saveSecret("musicAssistantAccessToken", accessToken);
+        if (!window.sideaDesktop) window.localStorage.setItem(tokenStorageKey, accessToken);
         window.localStorage.setItem(addressStorageKey, serverAddress);
         window.localStorage.setItem(portStorageKey, String(port));
         window.localStorage.setItem(reconnectStorageKey, "true");
@@ -295,8 +378,9 @@ export function SettingsView({
     }
   }
 
-  function clearSavedToken() {
+  async function clearSavedToken() {
     try {
+      await saveSecret("musicAssistantAccessToken", "");
       window.localStorage.removeItem(tokenStorageKey);
       window.localStorage.removeItem(reconnectStorageKey);
     } catch {
@@ -365,23 +449,49 @@ export function SettingsView({
         )}
       </div>
 
-      <div className="provider-heading">
-        <label className="visually-hidden" htmlFor="provider">
-          Music provider
-        </label>
-        <select
-          id="provider"
-          className="provider-heading-select"
-          value={providerId}
-          onChange={(event) => onProviderChange(event.target.value as Provider)}
-        >
-          <option value="music-assistant">music assistant</option>
-          <option value="mock">mock provider</option>
-        </select>
-        <span className="provider-chevron" aria-hidden="true" />
-      </div>
+      <details className="settings-disclosure gemini-settings">
+        <summary><span>gemini</span></summary>
+        <div className="gemini-settings-fields">
+          <div className="field-group">
+            <label className="field-label" htmlFor="gemini-api-key">api key</label>
+            <div className="token-control-row">
+              <input
+                id="gemini-api-key"
+                type="password"
+                autoComplete="new-password"
+                value={geminiApiKey}
+                onChange={(event) => void saveGeminiApiKey(event.target.value)}
+                placeholder="paste your Gemini API key"
+              />
+              <button
+                className="token-clear"
+                type="button"
+                onClick={() => void saveGeminiApiKey("")}
+                disabled={!geminiApiKey}
+                aria-label="Clear saved Gemini API key"
+              >clear</button>
+            </div>
+          </div>
+          <div className="field-group">
+            <label className="field-label" htmlFor="gemini-model">model</label>
+            <input
+              id="gemini-model"
+              type="text"
+              value={geminiModel}
+              onChange={(event) => saveGeminiModel(event.target.value)}
+              placeholder="gemini-3.5-flash-lite"
+            />
+          </div>
+          {geminiSettingsMessage && (
+            <p className="settings-status settings-status-error" role="alert">
+              {geminiSettingsMessage}
+            </p>
+          )}
+        </div>
+      </details>
 
-      {providerId === "music-assistant" ? (
+      <details className="settings-disclosure provider-settings">
+        <summary className="provider-settings-summary"><span>music assistant</span></summary>
         <form className="settings-form" onSubmit={connectToProvider}>
           <div className="field-group">
             <label className="field-label" htmlFor="ma-address">
@@ -427,7 +537,7 @@ export function SettingsView({
               <button
                 className="token-clear"
                 type="button"
-                onClick={clearSavedToken}
+                onClick={() => void clearSavedToken()}
                 disabled={!accessToken}
                 aria-label="Clear saved Music Assistant token"
               >
@@ -478,20 +588,8 @@ export function SettingsView({
               {connectionMessage}
             </p>
           )}
-          <p className="settings-note">
-            address, port and token are stored in this browser · clear removes the saved token
-          </p>
-          {connection.connected && (
-            <p className="settings-note">
-              mood mixes search this provider and play through the selected device
-            </p>
-          )}
         </form>
-      ) : (
-        <p className="mock-provider-note">
-          The mock source simulates Gemini's suggested songs without connecting to Music Assistant.
-        </p>
-      )}
+      </details>
     </section>
   );
 }

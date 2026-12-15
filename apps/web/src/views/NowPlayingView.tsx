@@ -240,7 +240,6 @@ export function NowPlayingView({
           <span>−{viewModel.remainingTime}</span>
         </div>
         <p className="queue-time-remaining">{viewModel.queueRemainingMessage}</p>
-        <p className="preview-note">mock playback preview</p>
         <button className="reset-session" type="button" onClick={() => sendCommand("reset")}>
           reset session
         </button>

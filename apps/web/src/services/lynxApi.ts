@@ -7,6 +7,7 @@ import type {
   SessionQueueResponse,
   SessionSnapshot,
 } from "@lynx/contracts";
+import { getSavedSecret } from "./desktopSettings";
 
 
 function logGeminiDiagnostic(label: string, value: unknown): void {
@@ -39,11 +40,24 @@ function logGeminiDiagnostic(label: string, value: unknown): void {
   console.groupEnd();
 }
 
-function requestHeaders(accessToken?: string, hasJsonBody = false): HeadersInit {
+function requestHeaders(accessToken?: string, hasJsonBody = false): Record<string, string> {
   const headers: Record<string, string> = {};
   if (hasJsonBody) headers["content-type"] = "application/json";
   if (accessToken) headers.authorization = `Bearer ${accessToken}`;
   return headers;
+}
+
+async function geminiConfigurationHeaders(): Promise<Record<string, string>> {
+  try {
+    const apiKey = (await getSavedSecret("geminiApiKey"))?.trim();
+    const model = window.localStorage.getItem("lynx.geminiModel")?.trim();
+    return {
+      ...(apiKey ? { "x-gemini-api-key": apiKey } : {}),
+      ...(model ? { "x-gemini-model": model } : {}),
+    };
+  } catch {
+    return {};
+  }
 }
 
 async function errorMessage(response: Response): Promise<string> {
@@ -62,7 +76,7 @@ export async function prepareSession(
 ): Promise<SessionSnapshot> {
   const response = await fetch("/api/sessions/prepare", {
     method: "POST",
-    headers: requestHeaders(accessToken, true),
+    headers: { ...requestHeaders(accessToken, true), ...await geminiConfigurationHeaders() },
     body: JSON.stringify(request),
   });
   if (!response.ok) {

@@ -1,4 +1,5 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
+import fastifyStatic from "@fastify/static";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -31,7 +32,7 @@ for (const envPath of [
   }
 }
 
-const app = Fastify({ logger: true });
+const app = Fastify({ logger: { redact: ["req.headers.x-gemini-api-key"] } });
 const sessionService = new MockSessionService(new GeminiMoodSearchService());
 
 async function getSessionOwner(
@@ -110,7 +111,12 @@ app.post("/api/sessions/prepare", async (request, reply) => {
   if (owner === undefined) return;
 
   try {
-    const result = await sessionService.prepare(body as unknown as PrepareSessionRequest, owner);
+    const apiKey = request.headers["x-gemini-api-key"];
+    const model = request.headers["x-gemini-model"];
+    const result = await sessionService.prepare(body as unknown as PrepareSessionRequest, owner, {
+      ...(typeof apiKey === "string" && apiKey.trim() ? { apiKey } : {}),
+      ...(typeof model === "string" && model.trim() ? { model } : {}),
+    });
     if (process.env.NODE_ENV !== "production") return result;
     return { session: result.session };
   } catch (error) {
@@ -209,15 +215,39 @@ app.post<{ Params: { sessionId: string }; Body: { command?: unknown } }>(
   },
 );
 
-const start = async () => {
-  const port = Number(process.env.PORT ?? 3001);
+const webRoot = process.env.LYNX_WEB_ROOT;
+if (process.env.LYNX_DESKTOP_MODE === "1" && webRoot) {
+  app.register(fastifyStatic, { root: webRoot, prefix: "/", wildcard: false });
+  app.setNotFoundHandler((request, reply) => {
+    if (request.method === "GET" && !request.url.startsWith("/api/")) {
+      return reply.sendFile("index.html");
+    }
+    return reply.code(404).send({ error: "Not found." });
+  });
+}
 
+export async function startLynxApi(): Promise<string> {
+  const isDesktop = process.env.LYNX_DESKTOP_MODE === "1";
+  const host = process.env.LYNX_HOST ?? (isDesktop ? "127.0.0.1" : "0.0.0.0");
+  const port = Number(process.env.LYNX_PORT ?? process.env.PORT ?? 3001);
+  const address = await app.listen({ host, port });
+  return address;
+}
+
+export async function stopLynxApi(): Promise<void> {
   try {
-    await app.listen({ host: "0.0.0.0", port });
-  } catch (error) {
+    const failures = await sessionService.stopForShutdown();
+    for (const failure of failures) app.log.error({ err: failure }, "Failed to stop an active LYNX Music Assistant session during shutdown");
+  } finally {
+    await app.close();
+  }
+}
+
+const isEntrypoint = process.argv[1]
+  && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+if (isEntrypoint) {
+  void startLynxApi().catch((error: unknown) => {
     app.log.error(error);
     process.exitCode = 1;
-  }
-};
-
-void start();
+  });
+}

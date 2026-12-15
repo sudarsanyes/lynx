@@ -10,7 +10,7 @@ import type {
   MoodTrackSuggestion,
   Track,
 } from "@lynx/contracts";
-import type { MoodSearchService } from "./moodSearchService.js";
+import type { MoodSearchConfiguration, MoodSearchService } from "./moodSearchService.js";
 import { findAlbumArtwork } from "./albumArtworkService.js";
 import {
   commandMusicAssistantQueue,
@@ -53,12 +53,13 @@ export class MockSessionService {
   async prepare(
     request: PrepareSessionRequest,
     owner: SessionOwnerContext | null = null,
+    moodSearchConfiguration?: MoodSearchConfiguration,
   ): Promise<PrepareSessionResponse> {
     const result = await this.moodSearch.search({
       moodPrompt: request.moodPrompt,
       requiredTrackCount: 10,
       candidateCount: 20,
-    });
+    }, moodSearchConfiguration);
 
     let distinctPlayableTracks: Track[];
     let selectedDevice: SessionSnapshot["selectedDevice"] = null;
@@ -258,6 +259,41 @@ export class MockSessionService {
     stored.lastAdvancedAt = now;
     await this.persistIfOwned(stored, owner);
     return { command: request.command, session: this.withQueueRemaining(stored) };
+  }
+
+  /** Stop only MA players that have an active LYNX-controlled session before desktop exit. */
+  async stopForShutdown(): Promise<string[]> {
+    const activeSessions = [...this.sessions.values()].filter((stored) =>
+      stored.snapshot.providerId === "music-assistant" &&
+      stored.selectedDeviceId &&
+      (stored.snapshot.status === "playing" || stored.snapshot.status === "paused"),
+    );
+    const stoppedPlayers = new Set<string>();
+    const failures: string[] = [];
+
+    for (const stored of activeSessions) {
+      const playerId = stored.selectedDeviceId;
+      if (!playerId) continue;
+
+      if (!stoppedPlayers.has(playerId)) {
+        try {
+          await commandMusicAssistantQueue(playerId, "stop");
+          stoppedPlayers.add(playerId);
+        } catch (error) {
+          failures.push(error instanceof Error ? error.message : "Could not stop Music Assistant playback.");
+        }
+      }
+
+      stored.snapshot = {
+        ...stored.snapshot,
+        status: "stopped",
+        positionMs: 0,
+        updatedAt: new Date().toISOString(),
+      };
+      stored.lastAdvancedAt = Date.now();
+    }
+
+    return failures;
   }
 
   private async restoreStoredSession(

@@ -10,14 +10,45 @@
   "engines": {
     "node": ">=22.12.0"
   },
+  "main": "apps/desktop/main.cjs",
   "scripts": {
     "dev": "concurrently --kill-others --names api,web \"npm:dev:api\" \"npm:dev:web\"",
     "dev:api": "npm run dev --workspace @lynx/api",
     "dev:web": "npm run dev --workspace @lynx/web",
     "build": "npm run build --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "desktop:prepare": "npm run build && node apps/desktop/prepare.mjs",
+    "desktop:dev": "npm run desktop:prepare && electron .",
+    "desktop:exe": "npm run desktop:prepare && electron-builder --win portable"
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "@supabase/supabase-js": "^2.120.0",
+    "fastify": "^5.12.8"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "concurrently": "^9.2.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.sudarsanyes.sidea",
+    "productName": "SIDE A",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "apps/desktop/**/*",
+      "apps/api/dist/**/*",
+      "apps/api/package.json",
+      "apps/web/dist/**/*"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "win": {
+      "icon": "apps/web/public/side-a-icon.svg",
+      "target": ["portable"],
+      "artifactName": "SIDE-A-${version}-${arch}.${ext}"
+    }
   }
 }

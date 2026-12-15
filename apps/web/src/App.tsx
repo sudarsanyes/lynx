@@ -10,25 +10,12 @@ import { SettingsView } from "./views/SettingsView";
 import type {
   PrepareSessionRequest,
   MusicAssistantConnectionStatus,
-  ProviderId,
   SessionCommandRequest,
   SessionQueueResponse,
   SessionSnapshot,
 } from "@lynx/contracts";
 import type { ViewId } from "./types";
 import "./styles/global.css";
-
-type PlaybackProvider = Extract<ProviderId, "music-assistant" | "mock">;
-
-function readSavedProvider(): PlaybackProvider {
-  try {
-    return window.localStorage.getItem("lynx.providerId") === "mock"
-      ? "mock"
-      : "music-assistant";
-  } catch {
-    return "music-assistant";
-  }
-}
 
 function readSavedDeviceId(): string | null {
   try {
@@ -57,7 +44,6 @@ function saveSessionId(sessionId: string | null) {
 
 export function App() {
   const [activeView, setActiveView] = useState<ViewId>("mood");
-  const [providerId, setProviderId] = useState<PlaybackProvider>(readSavedProvider);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(readSavedDeviceId);
   const [configurationVersion, setConfigurationVersion] = useState(0);
   const [session, setSession] = useState<SessionSnapshot | null>(null);
@@ -104,14 +90,6 @@ export function App() {
     }
     authUserIdRef.current = nextUserId;
   }, [authSession?.user.id]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem("lynx.providerId", providerId);
-    } catch {
-      // Settings still work for this browser session when storage is unavailable.
-    }
-  }, [providerId]);
 
   useEffect(() => {
     try {
@@ -181,12 +159,6 @@ export function App() {
       window.clearInterval(retryTimer);
     };
   }, [authReady, authSession?.access_token, musicAssistantConnection.connected, session?.id]);
-
-  function changeProvider(nextProviderId: Extract<ProviderId, "music-assistant" | "mock">) {
-    if (nextProviderId === providerId) return;
-    setProviderId(nextProviderId);
-    setConfigurationVersion((version) => version + 1);
-  }
 
   function changeDevice(nextDeviceId: string | null) {
     if (nextDeviceId === selectedDeviceId) return;
@@ -264,7 +236,7 @@ export function App() {
   );
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${window.sideaDesktop ? " app-shell-desktop" : ""}`}>
       <BrandHeader />
       <PrimaryNavigation
         activeView={activeView}
@@ -275,7 +247,6 @@ export function App() {
           <MoodView
             resetVersion={moodResetVersion}
             configurationVersion={configurationVersion}
-            providerId={providerId}
             selectedDeviceId={selectedDeviceId}
             musicAssistantConnection={musicAssistantConnection}
             onDeviceChange={changeDevice}
@@ -300,9 +271,7 @@ export function App() {
         </div>
         <div className="view-slot" hidden={activeView !== "settings"}>
           <SettingsView
-            providerId={providerId}
             selectedDeviceId={selectedDeviceId}
-            onProviderChange={changeProvider}
             onDeviceChange={changeDevice}
             onConnectionStatusChange={setMusicAssistantConnection}
           />
