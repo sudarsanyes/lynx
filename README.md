@@ -51,14 +51,15 @@ Requires Node.js 22.12 or newer and npm.
 Useful commands:
 
 - `npm run dev` — start the API and web app.
-- `npm run build:web` — typecheck and build the shared Vite frontend into `apps/web/dist`.
+- `npm run build:web` — build the shared Vite frontend and Fastify API for the web variant.
 - `npm run build` — build all workspaces, including the Fastify API.
+- `npm run start:web` — start Fastify in production mode, serving the built UI and `/api` from the same origin.
 - `npm run typecheck` — typecheck all workspaces.
 - `npm run desktop:dev` — build and launch the Electron app.
 - `npm run build:desktop` — build the shared frontend/API and package a portable Windows executable under `release/`.
 - `npm run desktop:exe` — compatibility alias for `npm run build:desktop`.
 
-`build:web` creates frontend assets only. A hosted web deployment must also make the Fastify API reachable from the frontend at the same origin or provide an equivalent `/api` reverse proxy. The repository currently includes the Vite development proxy and desktop's local Fastify hosting; it does not include a production web hosting/proxy configuration.
+`build:web` builds both UI and API assets; `start:web` serves the UI and API together from Fastify. Configure `PORT`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in the web host environment. Music Assistant must be reachable from the Fastify host. For local UI development, `npm run dev` uses Vite on port 5173 and proxies `/api` requests to Fastify on port 3001.
 
 ## Windows desktop app
 

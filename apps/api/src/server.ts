@@ -215,8 +215,12 @@ app.post<{ Params: { sessionId: string }; Body: { command?: unknown } }>(
   },
 );
 
-const webRoot = process.env.LYNX_WEB_ROOT;
-if (process.env.LYNX_DESKTOP_MODE === "1" && webRoot) {
+const webRoot = process.env.LYNX_WEB_ROOT ?? (
+  process.env.NODE_ENV === "production"
+    ? resolve(apiDirectory, "../../web/dist")
+    : undefined
+);
+if (webRoot) {
   app.register(fastifyStatic, { root: webRoot, prefix: "/", wildcard: false });
   app.setNotFoundHandler((request, reply) => {
     if (request.method === "GET" && !request.url.startsWith("/api/")) {

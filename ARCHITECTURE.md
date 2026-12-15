@@ -60,7 +60,7 @@ classDiagram
     prepare / active / get / queue / artwork routes
     playback commands
     optional Supabase bearer authentication
-    serves SPA on desktop loopback
+    serves SPA in production web / desktop mode
   }
   class MockSessionService {
     Gemini shortlist orchestration
@@ -175,7 +175,7 @@ classDiagram
 
 | File | Responsibility |
 | --- | --- |
-| `server.ts` | Fastify routes, optional Supabase auth, development/production response shaping, and SPA serving in desktop mode. |
+| `server.ts` | Fastify routes, optional Supabase auth, development/production response shaping, and SPA serving when production web or desktop mode is enabled. |
 | `moodSearchService.ts` | Provider/model independent `MoodSearchService` interface and API key/model request configuration. |
 | `geminiMoodSearchService.ts` | Makes one Gemini request; validates 20 unique suggestions and returns themes, summary, and diagnostics. |
 | `mockSessionService.ts` | Currently named legacy session orchestrator; owns private queues, exact-ten enforcement, shuffle, commands, progression, Supabase persistence and artwork fallback. The UI flow resolves through MA; its `mock` branch simulates tracks for direct API callers. |
@@ -223,9 +223,9 @@ Web mode stores the MA token and Gemini key in browser local storage. Electron s
 | `main.cjs` | Starts Fastify on loopback port `43127`, creates a context isolated frameless window, opens HTTPS OAuth in the system browser, handles the `sidea://` callback, stores approved secrets with Electron `safeStorage`, and asks the API to stop active LYNX MA sessions before quitting. |
 | `preload.cjs` | Exposes only named secret, OAuth callback, external HTTPS and window close operations to the renderer. |
 | `prepare.mjs` | Reads public Supabase configuration from local env files and writes the ignored desktop build configuration. |
-| Root `package.json` | `build:web` builds only the shared Vite frontend; `build` builds all workspaces; `build:desktop` builds API + frontend and packages a portable Windows executable; `desktop:dev` builds and launches Electron. `desktop:exe` remains an alias. |
+| Root `package.json` | `build:web` builds the shared Vite frontend and Fastify API; `start:web` runs Fastify in production mode to serve both; `build:desktop` packages the same UI/API in a portable Windows executable; `desktop:dev` builds and launches Electron. `desktop:exe` remains an alias. |
 
-The app's local API binds to `127.0.0.1`, not the LAN. Music Assistant must be reachable from the PC. On normal quit, the API attempts to stop active LYNX controlled MA players before closing. If MA/network is unavailable, shutdown cannot guarantee MA received the command. `build:web` outputs only Vite assets; production web hosting needs Fastify deployed and reachable at the same origin or an `/api` reverse proxy. The repository currently has a development proxy and desktop's local Fastify hosting, but no production web hosting configuration.
+The app's local API binds to `127.0.0.1`, not the LAN. Music Assistant must be reachable from the PC. On normal quit, the API attempts to stop active LYNX controlled MA players before closing. If MA/network is unavailable, shutdown cannot guarantee MA received the command. `build:web` creates both required builds; `start:web` runs Fastify to serve the Vite SPA and `/api` from the same origin. A web host must provide the Supabase public configuration and network access to MA.
 
 ## Data ownership and limits
 
