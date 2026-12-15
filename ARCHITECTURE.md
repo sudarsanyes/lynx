@@ -4,7 +4,7 @@
 
 SIDE A is a mood based music selector and playback controller. The frontend is React/TypeScript/Vite, the API is Node.js/TypeScript/Fastify, and shared contracts live in `packages/contracts`. The UI is fixed to Music Assistant; Gemini and Music Assistant settings are separate expandable sections. Gemini returns 20 song suggestions and a short mood summary. LYNX searches all suggestions in Music Assistant, ranks playable catalogue results, keeps ten distinct matches, shuffles once, and privately owns the queue. It sends one current item at a time to MA, which streams directly to its player. Signed in sessions persist in Supabase; guest sessions live in API memory.
 
-The API still accepts `providerId: "mock"` for an internal simulated session path. The current UI cannot select or invoke it. Spotify exists only as a reserved contract/database value and has no adapter or working route.
+The API still accepts `providerId: "mock"` for an internal simulated session path. The current UI cannot select or invoke it. Spotify exists only as a reserved contract/database value and has no adapter or working route. Web and desktop are build targets from this same branch and share the UI, API, and contracts; Electron adds only the desktop shell, lifecycle, OAuth callback, and secure settings bridge.
 
 ## Playback boundary
 
@@ -223,9 +223,9 @@ Web mode stores the MA token and Gemini key in browser local storage. Electron s
 | `main.cjs` | Starts Fastify on loopback port `43127`, creates a context isolated frameless window, opens HTTPS OAuth in the system browser, handles the `sidea://` callback, stores approved secrets with Electron `safeStorage`, and asks the API to stop active LYNX MA sessions before quitting. |
 | `preload.cjs` | Exposes only named secret, OAuth callback, external HTTPS and window close operations to the renderer. |
 | `prepare.mjs` | Reads public Supabase configuration from local env files and writes the ignored desktop build configuration. |
-| Root `package.json` | `desktop:dev` builds and launches; `desktop:exe` creates a portable Windows executable in `release/`. |
+| Root `package.json` | `build:web` builds only the shared Vite frontend; `build` builds all workspaces; `build:desktop` builds API + frontend and packages a portable Windows executable; `desktop:dev` builds and launches Electron. `desktop:exe` remains an alias. |
 
-The app's local API binds to `127.0.0.1`, not the LAN. Music Assistant must be reachable from the PC. On normal quit, the API attempts to stop active LYNX controlled MA players before closing. If MA/network is unavailable, shutdown cannot guarantee MA received the command. The existing hosted web app needs a separately reachable API proxy; Vercel static hosting alone does not provide the Fastify API.
+The app's local API binds to `127.0.0.1`, not the LAN. Music Assistant must be reachable from the PC. On normal quit, the API attempts to stop active LYNX controlled MA players before closing. If MA/network is unavailable, shutdown cannot guarantee MA received the command. `build:web` outputs only Vite assets; production web hosting needs Fastify deployed and reachable at the same origin or an `/api` reverse proxy. The repository currently has a development proxy and desktop's local Fastify hosting, but no production web hosting configuration.
 
 ## Data ownership and limits
 
@@ -242,11 +242,12 @@ The app's local API binds to `127.0.0.1`, not the LAN. Music Assistant must be r
 | Area | Status |
 | --- | --- |
 | React, TypeScript, Vite UI and Fastify API | Implemented |
+| Shared UI/API source for web and desktop builds on `main` | Implemented |
 | Gemini shortlist and mood summary | Implemented |
 | MA catalogue resolution, exact ten and one shuffle | Implemented |
 | Hidden backend queue, controls, progress and client polled progression | Implemented |
 | Google OAuth and Supabase user scoped session persistence | Implemented |
-| Windows Electron portable executable and quit shutdown flow | Implemented on `desktop-app` |
+| Windows Electron portable executable and quit shutdown flow | Implemented |
 | WebSocket state updates / always running progression coordinator | Planned |
 | Spotify adapter / additional provider UI | Planned |
 | Docker Compose / PWA | Planned |

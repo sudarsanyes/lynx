@@ -22,7 +22,7 @@ Mood prompt → Gemini: 20 suggestions + short summary
              → Music Assistant streams to that player
 ```
 
-The system uses React, TypeScript, and Vite for the frontend; Node.js, TypeScript, and Fastify for the API; shared TypeScript contracts in `packages/contracts`; and Supabase Auth/Postgres for signed in sessions. The detailed class style inventory, data contracts, routes, and state limits are in [ARCHITECTURE.md](./ARCHITECTURE.md).
+The system uses React, TypeScript, and Vite for the frontend; Node.js, TypeScript, and Fastify for the API; shared TypeScript contracts in `packages/contracts`; and Supabase Auth/Postgres for signed in sessions. Web and desktop builds use the same frontend, API, and contracts. Electron adds a shell and secure desktop settings bridge; it does not carry a separate UI fork. The detailed class style inventory, data contracts, routes, and state limits are in [ARCHITECTURE.md](./ARCHITECTURE.md).
 
 ### Sessions and sign in
 
@@ -51,10 +51,14 @@ Requires Node.js 22.12 or newer and npm.
 Useful commands:
 
 - `npm run dev` — start the API and web app.
-- `npm run build` — build all workspaces.
+- `npm run build:web` — typecheck and build the shared Vite frontend into `apps/web/dist`.
+- `npm run build` — build all workspaces, including the Fastify API.
 - `npm run typecheck` — typecheck all workspaces.
 - `npm run desktop:dev` — build and launch the Electron app.
-- `npm run desktop:exe` — package a portable Windows executable under `release/`.
+- `npm run build:desktop` — build the shared frontend/API and package a portable Windows executable under `release/`.
+- `npm run desktop:exe` — compatibility alias for `npm run build:desktop`.
+
+`build:web` creates frontend assets only. A hosted web deployment must also make the Fastify API reachable from the frontend at the same origin or provide an equivalent `/api` reverse proxy. The repository currently includes the Vite development proxy and desktop's local Fastify hosting; it does not include a production web hosting/proxy configuration.
 
 ## Windows desktop app
 

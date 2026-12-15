@@ -16,10 +16,12 @@
     "dev:api": "npm run dev --workspace @lynx/api",
     "dev:web": "npm run dev --workspace @lynx/web",
     "build": "npm run build --workspaces --if-present",
+    "build:web": "npm run build --workspace @lynx/web",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "desktop:prepare": "npm run build && node apps/desktop/prepare.mjs",
     "desktop:dev": "npm run desktop:prepare && electron .",
-    "desktop:exe": "npm run desktop:prepare && electron-builder --win portable"
+    "build:desktop": "npm run desktop:prepare && electron-builder --win portable",
+    "desktop:exe": "npm run build:desktop"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",
