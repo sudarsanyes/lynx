@@ -7,7 +7,7 @@
 - The app has three views: Mood, Now Playing, and Settings. Settings has expandable Gemini and Music Assistant sections. Music Assistant is the only provider offered by the UI; the playback device is selected from Mood or Settings.
 - Gemini receives the listener's mood prompt and returns 20 distinct song suggestions and a short mood summary in one request. The API sends all 20 suggestions to Music Assistant catalogue search, ranks playable matches by title, artist, album, and year, removes duplicate MA items, and keeps the ten best.
 - A mix is prepared only when exactly ten distinct playable tracks are found. LYNX shuffles once and keeps the planned sequence in its private backend session. It sends only the current track to the selected MA player; Music Assistant streams the audio directly to that player. LYNX never handles audio data.
-- Mood shows preparation status and then a short summary of the playing mood. Now Playing shows current artwork and metadata, play/pause/stop, track progress, approximate remaining queue time, and reset. Tapping the track title reveals or hides the planned order.
+- Mood shows preparation status and then a short summary of the playing mood. Now Playing shows current artwork and metadata, play/pause/stop, track progress, approximate remaining queue time, and reset. Tapping the track title reveals or hides the planned order. In the Electron app, a mini-player button opens a compact always-on-top window with only the artwork, transport controls, and progress bar; restore and close controls remain available.
 - There are no skip, next, previous, or replay controls. The app does not use listening history, past feedback, likes, dislikes, or personal preference profiles.
 - The frontend is fixed to Music Assistant. The API and shared contracts still contain an internal mock session path; no current UI invokes it. Spotify is not implemented.
 
@@ -63,7 +63,7 @@ Useful commands:
 
 ## Windows desktop app
 
-Electron starts the same Fastify API on `127.0.0.1:43127`, serves the built Vite app, and displays a protected frameless window with a custom close control and drag cue. Gemini and Music Assistant credentials are not bundled in the executable. Music Assistant must be reachable from the PC on the local network. The desktop API port is fixed; another process using it must be stopped before launch.
+Electron starts the same Fastify API on `127.0.0.1:43127`, serves the built Vite app, and displays a protected frameless window with a custom close control and drag cue. While playing, Now Playing can switch the window to a fixed-size 360×460 always-on-top mini player; restoring it returns to the saved full window bounds. Gemini and Music Assistant credentials are not bundled in the executable. Music Assistant must be reachable from the PC on the local network. The desktop API port is fixed; another process using it must be stopped before launch.
 
 Closing the app requests a stop for MA players with active LYNX controlled sessions, then closes Fastify and exits. If MA or the network is unavailable, the app cannot confirm that MA received the stop command. The executable is portable; Electron data and securely stored secrets live in the app's per user application data directory.
 

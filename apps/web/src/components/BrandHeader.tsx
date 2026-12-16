@@ -1,4 +1,9 @@
-export function BrandHeader() {
+interface BrandHeaderProps {
+  showMiniPlayerToggle?: boolean;
+  onToggleMiniPlayer?: () => void;
+}
+
+export function BrandHeader({ showMiniPlayerToggle = false, onToggleMiniPlayer }: BrandHeaderProps) {
   return (
     <header className="brand-header">
       <a className="wordmark" href="/" aria-label="SIDE A home">
@@ -11,6 +16,20 @@ export function BrandHeader() {
             <span />
             <span />
           </span>
+          {showMiniPlayerToggle && (
+            <button
+              className="window-mini-player-button"
+              type="button"
+              aria-label="Open always-on-top mini player"
+              title="Open mini player"
+              onClick={onToggleMiniPlayer}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="1.75" y="2.25" width="12.5" height="11.5" rx=".5" />
+                <path d="M7 8.5h5.5V12H7zM7 2.5v3h3" />
+              </svg>
+            </button>
+          )}
           <button
             className="window-close-button"
             type="button"

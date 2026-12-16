@@ -13,6 +13,7 @@
 }
 
 .now-playing-hero {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 42px;
   align-items: center;
@@ -111,6 +112,13 @@
   font-size: 14px;
   line-height: 1.3;
   white-space: nowrap;
+}
+
+.track-heading-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
 }
 
 .session-count span {
@@ -242,6 +250,43 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.mini-player-view {
+  display: grid;
+  min-height: 0;
+  grid-template-rows: 30px minmax(0, 1fr) 42px 5px;
+  gap: 9px;
+  align-items: stretch;
+}
+
+.mini-player-artwork {
+  width: min(100%, 320px);
+  max-height: 100%;
+  aspect-ratio: 1;
+  align-self: center;
+  justify-self: center;
+}
+
+.mini-player-transport {
+  flex-direction: row;
+  justify-content: center;
+  gap: 14px;
+}
+
+.mini-player-transport .icon-control {
+  width: 38px;
+  height: 38px;
+}
+
+.mini-player-transport .transport-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.mini-player-progress {
+  align-self: center;
+  width: 100%;
 }
 
 

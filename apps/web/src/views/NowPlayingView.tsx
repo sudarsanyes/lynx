@@ -16,6 +16,8 @@ type NowPlayingViewProps = {
   onCommand: (request: SessionCommandRequest) => void;
   onOpenMood: () => void;
   errorMessage: string | null;
+  isMiniPlayer: boolean;
+  onToggleMiniPlayer: () => void;
 };
 
 export function NowPlayingView({
@@ -25,6 +27,8 @@ export function NowPlayingView({
   onCommand,
   onOpenMood,
   errorMessage,
+  isMiniPlayer,
+  onToggleMiniPlayer,
 }: NowPlayingViewProps) {
   const [revealedQueue, setRevealedQueue] = useState<SessionQueueResponse | null>(null);
   const [queueLoading, setQueueLoading] = useState(false);
@@ -84,6 +88,28 @@ export function NowPlayingView({
     ? fallbackArtwork.url
     : viewModel.artworkUrl;
 
+  function renderAlbumArtwork(className = "") {
+    return (
+      <div
+        className={`album-art ${className}`.trim()}
+        role="img"
+        aria-label={`Album artwork for ${viewModel.title}`}
+        title={viewModel.title}
+      >
+        {displayedArtworkUrl && failedArtworkUrl !== displayedArtworkUrl ? (
+          <img
+            className="album-art-image"
+            src={displayedArtworkUrl}
+            alt=""
+            onError={() => void handleArtworkError()}
+          />
+        ) : (
+          <img className="album-art-image" src="/side-a-icon.svg" alt="" />
+        )}
+      </div>
+    );
+  }
+
   async function handleArtworkError() {
     if (displayedArtworkUrl) setFailedArtworkUrl(displayedArtworkUrl);
     if (!activeSession.currentTrack || artworkLookupKey === currentArtworkKey) return;
@@ -120,26 +146,77 @@ export function NowPlayingView({
     }
   }
 
+  if (isMiniPlayer) {
+    return (
+      <section className="view-panel mini-player-view" aria-label="SIDE A mini player">
+        <div className="mini-player-topbar">
+          <span className="mini-player-wordmark">side a<span>.</span></span>
+          <div className="mini-player-window-actions">
+            <button
+              className="mini-player-window-button"
+              type="button"
+              onClick={onToggleMiniPlayer}
+              aria-label="Restore full SIDE A window"
+              title="Restore full window"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
+              </svg>
+            </button>
+            <button
+              className="mini-player-window-button"
+              type="button"
+              onClick={() => void window.sideaDesktop?.closeWindow()}
+              aria-label="Close SIDE A"
+              title="Close SIDE A"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m4 4 8 8m0-8-8 8" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        {renderAlbumArtwork("mini-player-artwork")}
+        <div className="transport mini-player-transport" role="group" aria-label="Playback controls">
+          <button
+            className="icon-control"
+            type="button"
+            onClick={() => sendCommand(isPlaying ? "pause" : "play")}
+            disabled={viewModel.status === "completed"}
+            aria-label={isPlaying ? "Pause" : "Play"}
+          >
+            <PlaybackIcon name={isPlaying ? "pause" : "play"} />
+          </button>
+          <button
+            className="icon-control"
+            type="button"
+            onClick={() => sendCommand("stop")}
+            disabled={viewModel.status === "stopped" || viewModel.status === "completed"}
+            aria-label="Stop"
+          >
+            <PlaybackIcon name="stop" />
+          </button>
+        </div>
+        <div
+          className="session-progress mini-player-progress"
+          role="progressbar"
+          aria-label={`Track progress for ${viewModel.title}`}
+          aria-valuemin={0}
+          aria-valuemax={viewModel.durationMs}
+          aria-valuenow={viewModel.positionMs}
+          aria-valuetext={`${viewModel.elapsedTime} elapsed, ${viewModel.remainingTime} remaining`}
+        >
+          <span style={{ width: viewModel.progressPercent + "%" }} />
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="view-panel now-playing-view" aria-label="Now Playing">
       {errorMessage && <p className="playback-error" role="alert">{errorMessage}</p>}
       <div className="now-playing-hero">
-        <div
-          className="album-art"
-          role="img"
-          aria-label={"Album artwork for " + viewModel.title}
-        >
-          {displayedArtworkUrl && failedArtworkUrl !== displayedArtworkUrl ? (
-            <img
-              className="album-art-image"
-              src={displayedArtworkUrl}
-              alt=""
-              onError={() => void handleArtworkError()}
-            />
-          ) : (
-            <img className="album-art-image" src="/side-a-icon.svg" alt="" />
-          )}
-        </div>
+        {renderAlbumArtwork()}
 
         <div className="transport" role="group" aria-label="Playback controls">
           <button
@@ -177,9 +254,11 @@ export function NowPlayingView({
               {viewModel.title}
             </button>
           </h1>
-          <p className="session-count" aria-live="polite">
-            {viewModel.currentTrackNumber} <span>/ {viewModel.totalTracks}</span>
-          </p>
+          <div className="track-heading-actions">
+            <p className="session-count" aria-live="polite">
+              {viewModel.currentTrackNumber} <span>/ {viewModel.totalTracks}</span>
+            </p>
+          </div>
         </div>
         <p className="track-artist">{viewModel.artist}</p>
         <p className="track-album">

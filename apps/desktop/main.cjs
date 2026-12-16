@@ -5,9 +5,12 @@ const { pathToFileURL } = require("node:url");
 
 const APP_SCHEME = "sidea";
 const API_PORT = 43127;
+const MINI_PLAYER_BOUNDS = { width: 360, height: 460 };
 const allowedSecrets = new Set(["musicAssistantAccessToken", "geminiApiKey"]);
 let mainWindow;
 let apiServer;
+let expandedWindowBounds;
+let miniPlayerActive = false;
 let shutdownPromise;
 let shutdownComplete = false;
 let authCallbackUrl;
@@ -77,6 +80,34 @@ ipcMain.handle("sidea:open-external", async (_event, url) => {
 });
 ipcMain.handle("sidea:window:close", () => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
+});
+ipcMain.handle("sidea:window:set-mini-player", (event, enabled) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return false;
+  const shouldEnable = enabled === true;
+  if (shouldEnable === miniPlayerActive) return miniPlayerActive;
+
+  if (shouldEnable) {
+    expandedWindowBounds = mainWindow.getBounds();
+    const bounds = {
+      x: Math.round(expandedWindowBounds.x + (expandedWindowBounds.width - MINI_PLAYER_BOUNDS.width) / 2),
+      y: Math.round(expandedWindowBounds.y + (expandedWindowBounds.height - MINI_PLAYER_BOUNDS.height) / 2),
+      ...MINI_PLAYER_BOUNDS,
+    };
+    miniPlayerActive = true;
+    mainWindow.setResizable(false);
+    mainWindow.setMinimumSize(MINI_PLAYER_BOUNDS.width, MINI_PLAYER_BOUNDS.height);
+    mainWindow.setAlwaysOnTop(true);
+    mainWindow.setBounds(bounds, true);
+  } else {
+    miniPlayerActive = false;
+    mainWindow.setAlwaysOnTop(false);
+    mainWindow.setResizable(true);
+    mainWindow.setMinimumSize(360, 640);
+    if (expandedWindowBounds) mainWindow.setBounds(expandedWindowBounds, true);
+    expandedWindowBounds = undefined;
+  }
+
+  return miniPlayerActive;
 });
 ipcMain.handle("sidea:auth:pending", () => {
   const pending = authCallbackUrl;

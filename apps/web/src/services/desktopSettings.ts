@@ -8,6 +8,7 @@ declare global {
       clearSecret(name: DesktopSecretName): Promise<void>;
       openExternal(url: string): Promise<void>;
       closeWindow(): Promise<void>;
+      setMiniPlayer(enabled: boolean): Promise<boolean>;
       onAuthCallback(callback: (url: string) => void): () => void;
     };
   }

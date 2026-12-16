@@ -44,6 +44,7 @@ function saveSessionId(sessionId: string | null) {
 
 export function App() {
   const [activeView, setActiveView] = useState<ViewId>("mood");
+  const [miniPlayer, setMiniPlayer] = useState(false);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(readSavedDeviceId);
   const [configurationVersion, setConfigurationVersion] = useState(0);
   const [session, setSession] = useState<SessionSnapshot | null>(null);
@@ -166,6 +167,15 @@ export function App() {
     setConfigurationVersion((version) => version + 1);
   }
 
+  async function changeMiniPlayer(enabled: boolean) {
+    if (!window.sideaDesktop) return;
+    try {
+      setMiniPlayer(await window.sideaDesktop.setMiniPlayer(enabled));
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not change the player window.");
+    }
+  }
+
   useEffect(() => {
     if (!session || session.status !== "playing") {
       return;
@@ -236,8 +246,11 @@ export function App() {
   );
 
   return (
-    <div className={`app-shell${window.sideaDesktop ? " app-shell-desktop" : ""}`}>
-      <BrandHeader />
+    <div className={`app-shell${window.sideaDesktop ? " app-shell-desktop" : ""}${miniPlayer ? " app-shell-mini-player" : ""}`}>
+      <BrandHeader
+        showMiniPlayerToggle={Boolean(window.sideaDesktop) && activeView === "now-playing" && session?.status === "playing"}
+        onToggleMiniPlayer={() => void changeMiniPlayer(true)}
+      />
       <PrimaryNavigation
         activeView={activeView}
         onSelect={setActiveView}
@@ -267,6 +280,8 @@ export function App() {
             onCommand={handleSessionCommand}
             onOpenMood={() => setActiveView("mood")}
             errorMessage={actionError}
+            isMiniPlayer={miniPlayer}
+            onToggleMiniPlayer={() => void changeMiniPlayer(!miniPlayer)}
           />
         </div>
         <div className="view-slot" hidden={activeView !== "settings"}>

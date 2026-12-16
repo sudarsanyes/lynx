@@ -17,6 +17,7 @@ classDiagram
   direction TB
   class App {
     activeView: mood | now-playing | settings
+    miniPlayer: boolean
     selectedDeviceId: string | null
     session: SessionSnapshot | null
     authSession: Supabase Session | null
@@ -40,6 +41,7 @@ classDiagram
     play / pause / stop / reset
     progress and queue remaining estimate
     title toggles hidden queue reveal
+    desktop mini-player toggle while playing
   }
   class SettingsView {
     Google sign in / sign out
@@ -100,6 +102,7 @@ classDiagram
     OAuth system browser and sidea callback
     encrypted secrets with safeStorage
     stop MA sessions then close API
+    resize and pin compact mini-player window
   }
   class ElectronPreload {
     scoped secret and auth IPC
@@ -158,12 +161,12 @@ classDiagram
 
 | File | Responsibility |
 | --- | --- |
-| `App.tsx` | Owns tabs, session/auth state, selected MA device, API calls, session restore and one second playback polling. No provider selector; mood preparation pins MA. |
+| `App.tsx` | Owns tabs, session/auth state, selected MA device, desktop mini-player state, API calls, session restore and one second playback polling. No provider selector; mood preparation pins MA. |
 | `services/lynxApi.ts` | Typed HTTP requests, Supabase bearer token, Gemini settings headers and development diagnostic logging. |
 | `services/supabase.ts` | Creates the browser Supabase client from public environment configuration. |
 | `services/desktopSettings.ts` | Reads/saves secrets in browser storage or calls the narrow Electron preload bridge. |
 | `views/MoodView.tsx` | Prompt editor, progress messages, ready/resume state and MA player selection. |
-| `views/NowPlayingView.tsx` | Current art/metadata, transport buttons, progress, queue estimate, reset and on demand queue reveal. No mock preview label. |
+| `views/NowPlayingView.tsx` | Current art/metadata, transport buttons, progress, queue estimate, reset and on demand queue reveal. Desktop can switch to a compact artwork/control/progress-only mini-player. |
 | `views/SettingsView.tsx` | Google sign in/out; expandable Gemini and MA settings; connection lifecycle and player selection. |
 | `models/sessionViewModel.ts` | Formats current track progress, elapsed/remaining time and approximate whole queue time. |
 | `components/PrimaryNavigation.tsx` | Three Metro pivot tabs: Mood, Now, Settings. |
@@ -220,8 +223,8 @@ Web mode stores the MA token and Gemini key in browser local storage. Electron s
 
 | File | Responsibility |
 | --- | --- |
-| `main.cjs` | Starts Fastify on loopback port `43127`, creates a context isolated frameless window, opens HTTPS OAuth in the system browser, handles the `sidea://` callback, stores approved secrets with Electron `safeStorage`, and asks the API to stop active LYNX MA sessions before quitting. |
-| `preload.cjs` | Exposes only named secret, OAuth callback, external HTTPS and window close operations to the renderer. |
+| `main.cjs` | Starts Fastify on loopback port `43127`, creates a context isolated frameless window, opens HTTPS OAuth in the system browser, handles the `sidea://` callback, stores approved secrets with Electron `safeStorage`, manages the fixed-size always-on-top mini-player mode, and asks the API to stop active LYNX MA sessions before quitting. |
+| `preload.cjs` | Exposes only named secret, OAuth callback, external HTTPS, window close, and mini-player toggle operations to the renderer. |
 | `prepare.mjs` | Reads public Supabase configuration from local env files and writes the ignored desktop build configuration. |
 | Root `package.json` | `build:web` builds the shared Vite frontend and Fastify API; `start:web` runs Fastify in production mode to serve both; `build:desktop` packages the same UI/API in a portable Windows executable; `desktop:dev` builds and launches Electron. `desktop:exe` remains an alias. |
 

@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld("sideaDesktop", {
   clearSecret: (name) => ipcRenderer.invoke("sidea:secret:clear", name),
   openExternal: (url) => ipcRenderer.invoke("sidea:open-external", url),
   closeWindow: () => ipcRenderer.invoke("sidea:window:close"),
+  setMiniPlayer: (enabled) => ipcRenderer.invoke("sidea:window:set-mini-player", enabled),
   onAuthCallback: (callback) => {
     const listener = (_event, url) => callback(url);
     ipcRenderer.on("sidea:auth-callback", listener);
